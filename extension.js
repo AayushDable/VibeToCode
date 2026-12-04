@@ -142,7 +142,7 @@ function updateMemoryStatus() {
     '$(comment-discussion) ' + (real ? '' : '~') + fmtTokens(used) + ' / ' + fmtTokens(ctxTokens) +
     (cachedPct !== null ? ' · ' + cachedPct + '% cached' : '');
   item.tooltip =
-    'TextToCode conversation memory\n' +
+    'PromptToCode conversation memory\n' +
     (real && lastUsage.model ? 'Last request: ' + lastUsage.model + '\n' : '') +
     history.length / 2 + ' exchange(s) remembered\n' +
     'Context: ' + (real ? '' : '~') + Math.round(used) + ' of ' + ctxTokens + ' tokens (' + pct + '%)' +
@@ -236,7 +236,7 @@ async function converse(ctx, kind, lang, p, hooks, tier = 'fast') {
   if (history.length < before && vscode.window.setStatusBarMessage) {
     const n = (before - history.length) / 2;
     vscode.window.setStatusBarMessage(
-      'TextToCode: context full, dropped ' + n + ' exchange' + (n === 1 ? '' : 's') + ' from the middle of the conversation',
+      'PromptToCode: context full, dropped ' + n + ' exchange' + (n === 1 ? '' : 's') + ' from the middle of the conversation',
       6000
     );
   }
@@ -273,7 +273,7 @@ function getStatus() {
 }
 
 function getLog() {
-  if (!reasoningLog) reasoningLog = vscode.window.createOutputChannel('TextToCode Reasoning');
+  if (!reasoningLog) reasoningLog = vscode.window.createOutputChannel('PromptToCode Reasoning');
   return reasoningLog;
 }
 
@@ -292,8 +292,8 @@ function createReporter(show) {
     if (!show) return;
     item.text =
       phase === 'code'
-        ? '$(sync~spin) TextToCode: writing code…'
-        : '$(sync~spin) ' + (reasoning ? 'Thinking: ' + tail(reasoning, 70) : 'TextToCode: waiting…');
+        ? '$(sync~spin) PromptToCode: writing code…'
+        : '$(sync~spin) ' + (reasoning ? 'Thinking: ' + tail(reasoning, 70) : 'PromptToCode: waiting…');
     item.tooltip = reasoning
       ? 'Reasoning (click for full text)\n\n' + tail(reasoning, 600)
       : 'Waiting for the model…';
@@ -506,7 +506,7 @@ async function run(ed, work, title = 'Thinking...') {
   // may now point at different text, so insert nothing rather than overwrite the wrong code.
   if (doc.version !== versionBefore) {
     vscode.window.showWarningMessage(
-      'TextToCode: the file changed while the model was working, so nothing was inserted. Run it again.'
+      'PromptToCode: the file changed while the model was working, so nothing was inserted. Run it again.'
     );
     return;
   }
@@ -541,7 +541,7 @@ async function run(ed, work, title = 'Thinking...') {
   const applied = await ed.edit((b) => b.replace(range, text));
   if (!applied) {
     vscode.window.showWarningMessage(
-      'TextToCode: VS Code could not apply the edit (the file may be read-only or closed). Nothing was changed.'
+      'PromptToCode: VS Code could not apply the edit (the file may be read-only or closed). Nothing was changed.'
     );
   }
 }
@@ -555,16 +555,16 @@ async function askFlow(ctx, tier) {
     if (tier === 'strong') {
       const btn = 'Open Setting';
       const pick = await vscode.window.showWarningMessage(
-        'TextToCode: no strong model set. Choose one in "texttocode.strongModel" to use Ctrl+Shift+I.',
+        'PromptToCode: no strong model set. Choose one in "texttocode.strongModel" to use Ctrl+Shift+I.',
         btn
       );
       if (pick === btn) await vscode.commands.executeCommand('workbench.action.openSettings', 'texttocode.strongModel');
     } else {
-      vscode.window.showErrorMessage('TextToCode: no model set. Choose one in "texttocode.model".');
+      vscode.window.showErrorMessage('PromptToCode: no model set. Choose one in "texttocode.model".');
     }
     return;
   }
-  const title = 'TextToCode · ' + (tier === 'strong' ? 'Strong · ' : '') + tc.model;
+  const title = 'PromptToCode · ' + (tier === 'strong' ? 'Strong · ' : '') + tc.model;
   const progress = tier === 'strong' ? 'Thinking (' + tc.model + ')...' : 'Thinking...';
   try {
     // Mode 2: text is highlighted -> replace the selection.
@@ -612,7 +612,7 @@ async function askFlow(ctx, tier) {
       vscode.window.showInformationMessage('Copied: ' + out);
     }
   } catch (e) {
-    vscode.window.showErrorMessage('TextToCode: ' + e.message);
+    vscode.window.showErrorMessage('PromptToCode: ' + e.message);
   }
 }
 
@@ -646,7 +646,7 @@ async function pickEffort(key, label) {
   }
   await c.update(key, v, vscode.ConfigurationTarget.Global);
   vscode.window.showInformationMessage(
-    'TextToCode: ' + label.toLowerCase() + 'easoning effort ' + (v ? 'set to "' + v + '".' : 'reset to the model default.')
+    'PromptToCode: ' + label.toLowerCase() + 'easoning effort ' + (v ? 'set to "' + v + '".' : 'reset to the model default.')
   );
 }
 
@@ -669,10 +669,10 @@ exports.activate = (ctx) => {
       if (v === undefined) return;
       if (v.trim()) {
         await ctx.secrets.store(SECRET_KEY, v.trim());
-        vscode.window.showInformationMessage('TextToCode: API key saved.');
+        vscode.window.showInformationMessage('PromptToCode: API key saved.');
       } else {
         await ctx.secrets.delete(SECRET_KEY);
-        vscode.window.showInformationMessage('TextToCode: API key removed.');
+        vscode.window.showInformationMessage('PromptToCode: API key removed.');
       }
     }),
 
@@ -686,7 +686,7 @@ exports.activate = (ctx) => {
       lastUsage = null;
       updateMemoryStatus();
       vscode.window.showInformationMessage(
-        'TextToCode: memory cleared' + (n ? ' (' + n + ' exchange' + (n === 1 ? '' : 's') + ').' : '.')
+        'PromptToCode: memory cleared' + (n ? ' (' + n + ' exchange' + (n === 1 ? '' : 's') + ').' : '.')
       );
     }),
 
@@ -698,7 +698,7 @@ exports.activate = (ctx) => {
           { label: 'Set context size…', description: 'now ' + (c.get('memoryContextTokens') || 32000) + ' tokens', id: 'size' },
           { label: 'Turn memory off', id: 'off' }
         ],
-        { title: 'TextToCode conversation memory' }
+        { title: 'PromptToCode conversation memory' }
       );
       if (!pick) return;
       if (pick.id === 'clear') return vscode.commands.executeCommand('texttocode.clearMemory');
@@ -718,7 +718,7 @@ exports.activate = (ctx) => {
       const on = !c.get('conversationMemory');
       await c.update('conversationMemory', on, vscode.ConfigurationTarget.Global);
       updateMemoryStatus();
-      vscode.window.showInformationMessage('TextToCode: conversation memory ' + (on ? 'on.' : 'off.'));
+      vscode.window.showInformationMessage('PromptToCode: conversation memory ' + (on ? 'on.' : 'off.'));
     }),
 
     vscode.commands.registerCommand('texttocode.showReasoning', () => getLog().show(true)),

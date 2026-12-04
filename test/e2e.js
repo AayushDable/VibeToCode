@@ -310,7 +310,7 @@ server.listen(0, '127.0.0.1', async () => {
     await ask();
     assert.strictEqual(log.errors.length, 1);
     assert.ok(!log.errors[0].includes('sk-test-123'), 'KEY LEAKED: ' + log.errors[0]);
-    assert.ok(log.errors[0].startsWith('TextToCode: 401'), log.errors[0]);
+    assert.ok(log.errors[0].startsWith('PromptToCode: 401'), log.errors[0]);
   });
 
   await t('server 500 -> error shown, nothing inserted', async () => {
