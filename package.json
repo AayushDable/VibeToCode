@@ -3,7 +3,7 @@
   "displayName": "TextToCode",
   "description": "Text → code, or code + text → code, in one keypress. Ctrl+I uses a fast model, Ctrl+Shift+I a strong one. Works with any OpenAI-style endpoint, including local models and reasoning models (the thinking streams in the status bar). Vibe coded and human reviewed.",
   "version": "1.0.0",
-  "publisher": "ashtinkers",
+  "publisher": "ash-tinkers",
   "license": "MIT",
   "repository": {
     "type": "git",
