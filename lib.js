@@ -64,7 +64,7 @@ function checkEndpoint(base, apiKey, opts) {
     return { error: 'texttocode.apiBase must start with https:// or http://.' };
   }
   if (u.username || u.password) {
-    return { error: 'Do not put credentials in texttocode.apiBase. Use "TextToCode: Set API Key".' };
+    return { error: 'Do not put credentials in texttocode.apiBase. Use "PromptToCode: Set API Key".' };
   }
   const local = isPrivateHost(u.hostname, opts);
   if (u.protocol === 'http:' && !local) {
@@ -77,7 +77,7 @@ function checkEndpoint(base, apiKey, opts) {
     };
   }
   if (!apiKey && !local) {
-    return { error: 'No API key set. Run "TextToCode: Set API Key".' };
+    return { error: 'No API key set. Run "PromptToCode: Set API Key".' };
   }
   return { url: u.href.replace(/\/+$/, '') + '/chat/completions' };
 }

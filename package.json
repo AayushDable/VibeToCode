@@ -1,17 +1,17 @@
 {
   "name": "texttocode",
-  "displayName": "TextToCode",
+  "displayName": "PromptToCode",
   "description": "Text → code, or code + text → code, in one keypress. Ctrl+I uses a fast model, Ctrl+Shift+I a strong one. Works with any OpenAI-style endpoint, including local models and reasoning models (the thinking streams in the status bar). Vibe coded and human reviewed.",
   "version": "1.0.0",
   "publisher": "ash-tinkers",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/AayushDable/TextToCode.git"
+    "url": "https://github.com/AayushDable/PromptToCode.git"
   },
-  "homepage": "https://github.com/AayushDable/TextToCode#readme",
+  "homepage": "https://github.com/AayushDable/PromptToCode#readme",
   "bugs": {
-    "url": "https://github.com/AayushDable/TextToCode/issues"
+    "url": "https://github.com/AayushDable/PromptToCode/issues"
   },
   "icon": "icon.png",
   "engines": {
@@ -44,39 +44,39 @@
     "commands": [
       {
         "command": "texttocode.ask",
-        "title": "TextToCode: Ask"
+        "title": "PromptToCode: Ask"
       },
       {
         "command": "texttocode.askStrong",
-        "title": "TextToCode: Ask (Strong Model)"
+        "title": "PromptToCode: Ask (Strong Model)"
       },
       {
         "command": "texttocode.setApiKey",
-        "title": "TextToCode: Set API Key"
+        "title": "PromptToCode: Set API Key"
       },
       {
         "command": "texttocode.showReasoning",
-        "title": "TextToCode: Show Reasoning"
+        "title": "PromptToCode: Show Reasoning"
       },
       {
         "command": "texttocode.setReasoningEffort",
-        "title": "TextToCode: Set Reasoning Effort"
+        "title": "PromptToCode: Set Reasoning Effort"
       },
       {
         "command": "texttocode.setStrongReasoningEffort",
-        "title": "TextToCode: Set Strong Reasoning Effort"
+        "title": "PromptToCode: Set Strong Reasoning Effort"
       },
       {
         "command": "texttocode.clearMemory",
-        "title": "TextToCode: Clear Memory"
+        "title": "PromptToCode: Clear Memory"
       },
       {
         "command": "texttocode.toggleMemory",
-        "title": "TextToCode: Toggle Conversation Memory"
+        "title": "PromptToCode: Toggle Conversation Memory"
       },
       {
         "command": "texttocode.memoryMenu",
-        "title": "TextToCode: Memory Menu"
+        "title": "PromptToCode: Memory Menu"
       }
     ],
     "keybindings": [
@@ -94,7 +94,7 @@
       }
     ],
     "configuration": {
-      "title": "TextToCode",
+      "title": "PromptToCode",
       "properties": {
         "texttocode.apiBase": {
           "type": "string",
@@ -118,7 +118,7 @@
           "type": "string",
           "scope": "application",
           "default": "",
-          "markdownDescription": "Strong model, used by `Ctrl+Shift+I` (**TextToCode: Ask (Strong Model)**). Uses the same endpoint, API key and conversation as the fast model. Leave empty and that shortcut just offers to open this setting."
+          "markdownDescription": "Strong model, used by `Ctrl+Shift+I` (**PromptToCode: Ask (Strong Model)**). Uses the same endpoint, API key and conversation as the fast model. Leave empty and that shortcut just offers to open this setting."
         },
         "texttocode.systemPrompt": {
           "type": "string",
@@ -181,7 +181,7 @@
           "type": "boolean",
           "scope": "application",
           "default": false,
-          "markdownDescription": "Remember earlier requests and replies, so the model sees prior edits (\"now make it shorter\" works) and your provider's prompt cache can kick in. When off, every request is independent. The history lives in memory only and is gone when the window reloads. Clear it any time with **TextToCode: Clear Memory**."
+          "markdownDescription": "Remember earlier requests and replies, so the model sees prior edits (\"now make it shorter\" works) and your provider's prompt cache can kick in. When off, every request is independent. The history lives in memory only and is gone when the window reloads. Clear it any time with **PromptToCode: Clear Memory**."
         },
         "texttocode.memoryContextTokens": {
           "type": "number",
