@@ -1,0 +1,194 @@
+{
+  "name": "texttocode",
+  "displayName": "TextToCode",
+  "description": "Text → code, or code + text → code, in one keypress. Ctrl+I uses a fast model, Ctrl+Shift+I a strong one. Works with any OpenAI-style endpoint, including local models and reasoning models (the thinking streams in the status bar). Vibe coded and human reviewed.",
+  "version": "1.0.0",
+  "publisher": "ashtinkers",
+  "license": "MIT",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "llm",
+    "ai",
+    "ollama",
+    "openrouter",
+    "snippets",
+    "local model",
+    "reasoning"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/lib.test.js && node test/e2e.js"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "texttocode.ask",
+        "title": "TextToCode: Ask"
+      },
+      {
+        "command": "texttocode.askStrong",
+        "title": "TextToCode: Ask (Strong Model)"
+      },
+      {
+        "command": "texttocode.setApiKey",
+        "title": "TextToCode: Set API Key"
+      },
+      {
+        "command": "texttocode.showReasoning",
+        "title": "TextToCode: Show Reasoning"
+      },
+      {
+        "command": "texttocode.setReasoningEffort",
+        "title": "TextToCode: Set Reasoning Effort"
+      },
+      {
+        "command": "texttocode.setStrongReasoningEffort",
+        "title": "TextToCode: Set Strong Reasoning Effort"
+      },
+      {
+        "command": "texttocode.clearMemory",
+        "title": "TextToCode: Clear Memory"
+      },
+      {
+        "command": "texttocode.toggleMemory",
+        "title": "TextToCode: Toggle Conversation Memory"
+      },
+      {
+        "command": "texttocode.memoryMenu",
+        "title": "TextToCode: Memory Menu"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "texttocode.ask",
+        "key": "ctrl+i",
+        "mac": "cmd+i",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "texttocode.askStrong",
+        "key": "ctrl+shift+i",
+        "mac": "cmd+shift+i",
+        "when": "editorTextFocus"
+      }
+    ],
+    "configuration": {
+      "title": "TextToCode",
+      "properties": {
+        "texttocode.apiBase": {
+          "type": "string",
+          "scope": "application",
+          "default": "https://openrouter.ai/api/v1",
+          "description": "OpenAI-style endpoint. Plain http:// is only allowed for localhost and private-network addresses."
+        },
+        "texttocode.allowTailscale": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "markdownDescription": "Allow plain `http://` to Tailscale devices: addresses in `100.64.0.0/10` and MagicDNS names ending in `.ts.net`. Off by default. Tailscale encrypts traffic between your devices, so this is safe on your own tailnet. Like other local addresses, these need no API key. Everything else that is not local still requires `https://`."
+        },
+        "texttocode.model": {
+          "type": "string",
+          "scope": "application",
+          "default": "openai/gpt-4o-mini",
+          "markdownDescription": "Fast model, used by `Ctrl+I`. An instruct or minimal-reasoning, low-latency model is recommended so replies come back almost instantly; reasoning models work too."
+        },
+        "texttocode.strongModel": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "markdownDescription": "Strong model, used by `Ctrl+Shift+I` (**TextToCode: Ask (Strong Model)**). Uses the same endpoint, API key and conversation as the fast model. Leave empty and that shortcut just offers to open this setting."
+        },
+        "texttocode.systemPrompt": {
+          "type": "string",
+          "scope": "application",
+          "default": "Reply with only the exact code that answers the request, including needed imports. If it is a single call, give just that call. Otherwise put each statement on its own line, never joined with semicolons. No explanation, no markdown, no language label."
+        },
+        "texttocode.implementPrompt": {
+          "type": "string",
+          "scope": "application",
+          "default": "The user message is a code stub or comment. Reply with ONLY the finished code that replaces it: same function name and signature, body filled in. No docstrings, no comments, no example usage, no function calls, no prints, no explanation, no markdown. As short as possible."
+        },
+        "texttocode.rewritePrompt": {
+          "type": "string",
+          "scope": "application",
+          "default": "You rewrite code. The user message has an instruction and the code. Your reply REPLACES the code, so the code around it must keep working: do everything the original did (same inputs, same variables assigned or returned, same output). If you add a helper function, also include the line that calls it, assigning the same variable the original assigned. If the instruction asks to add or create something, keep every original line and put the new code after them, in the same style. Only remove or change original behavior if the instruction says so. Reply with ONLY the resulting code. No explanation, no markdown, no language label."
+        },
+        "texttocode.implementMaxTokens": {
+          "type": "number",
+          "scope": "application",
+          "default": 0,
+          "description": "Optional cap on the reply length. 0 (default) sends no cap, so the model's own limit applies. Leave it at 0 for reasoning models: thinking counts against any cap, and a small one leaves no room for the code."
+        },
+        "texttocode.copyQueryToClipboard": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "description": "Also copy what you type in the box to the clipboard."
+        },
+        "texttocode.reasoningEffort": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "markdownDescription": "How hard the fast model should think, sent to the endpoint as-is. Common values are `minimal`, `low`, `medium`, `high`; use whatever your model or provider supports. Leave empty to use the model's own default. [Pick from a list](command:texttocode.setReasoningEffort)"
+        },
+        "texttocode.strongReasoningEffort": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "markdownDescription": "How hard the strong model should think, sent to the endpoint as-is. Common values are `minimal`, `low`, `medium`, `high`; use whatever your model or provider supports. Separate from the fast model's setting. Leave empty to use the model's own default. [Pick from a list](command:texttocode.setStrongReasoningEffort)"
+        },
+        "texttocode.showReasoning": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Show the model's reasoning, as it streams, in the status bar (bottom right). Click it for the full text."
+        },
+        "texttocode.timeoutSeconds": {
+          "type": "number",
+          "scope": "application",
+          "default": 120,
+          "description": "Give up if the model sends nothing for this many seconds. Counts from the last piece received, so long thinking is fine as long as it keeps streaming."
+        },
+        "texttocode.temperature": {
+          "type": "number",
+          "scope": "application",
+          "default": 0.1,
+          "description": "Sampling temperature. Set to -1 to not send it (some reasoning models reject it)."
+        },
+        "texttocode.conversationMemory": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "markdownDescription": "Remember earlier requests and replies, so the model sees prior edits (\"now make it shorter\" works) and your provider's prompt cache can kick in. When off, every request is independent. The history lives in memory only and is gone when the window reloads. Clear it any time with **TextToCode: Clear Memory**."
+        },
+        "texttocode.memoryContextTokens": {
+          "type": "number",
+          "scope": "application",
+          "default": 32000,
+          "minimum": 1000,
+          "description": "Context window of your model, in tokens (used by conversation memory). When the remembered conversation would use more than 80% of it, the middle is dropped and the start and the latest edits are kept. Tokens are estimated, so the 20% margin also leaves room for the reply."
+        },
+        "texttocode.showMemoryStatus": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "While conversation memory is on, show how full the context is in the status bar (bottom right), plus the share of the last request served from the provider's cache when the server reports it."
+        }
+      }
+    }
+  }
+}
