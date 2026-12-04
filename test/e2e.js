@@ -8,7 +8,7 @@ const assert = require('assert');
 const pkg = require('../package.json');
 const props = pkg.contributes.configuration.properties;
 const settings = {};
-for (const [k, v] of Object.entries(props)) settings[k.replace('prompttocode.', '')] = v.default;
+for (const [k, v] of Object.entries(props)) settings[k.replace('vibetocode.', '')] = v.default;
 
 // ---- fake vscode ----
 const log = { errors: [], infos: [], warnings: [], clipboard: null, inputs: [], opened: null };
@@ -34,7 +34,7 @@ const vscodeMock = {
     showInputBox: async (o) => { log.inputs.push(o); return typeof inputAnswer === 'function' ? inputAnswer(o) : inputAnswer; },
     withProgress: async (_o, task) => task({}, { onCancellationRequested() {} }),
     createStatusBarItem: () => {
-      const it = { text: '', shown: false, show() { this.shown = true; if (this.command === 'prompttocode.showReasoning') status.shows++; }, hide() { this.shown = false; }, dispose() {} };
+      const it = { text: '', shown: false, show() { this.shown = true; if (this.command === 'vibetocode.showReasoning') status.shows++; }, hide() { this.shown = false; }, dispose() {} };
       status.items.push(it);
       return it;
     },
@@ -112,8 +112,8 @@ const sse = (events) => (req, res) => {
   next();
 };
 const delta = (d) => ({ choices: [{ delta: d }] });
-const ask = () => commands['prompttocode.ask']();
-const askStrong = () => commands['prompttocode.askStrong']();
+const ask = () => commands['vibetocode.ask']();
+const askStrong = () => commands['vibetocode.askStrong']();
 
 server.listen(0, '127.0.0.1', async () => {
   const base = `http://127.0.0.1:${server.address().port}/v1`;
@@ -155,8 +155,8 @@ server.listen(0, '127.0.0.1', async () => {
 
   await t('Set API Key stores in SecretStorage and it is used as Bearer', async () => {
     inputAnswer = '  sk-test-123  ';
-    await commands['prompttocode.setApiKey']();
-    assert.strictEqual(secretStore.get('prompttocode.apiKey'), 'sk-test-123');
+    await commands['vibetocode.setApiKey']();
+    assert.strictEqual(secretStore.get('vibetocode.apiKey'), 'sk-test-123');
     assert.strictEqual(log.inputs[0].password, true);
     handler = reply('ok');
     editor = makeEditor('');
@@ -310,7 +310,7 @@ server.listen(0, '127.0.0.1', async () => {
     await ask();
     assert.strictEqual(log.errors.length, 1);
     assert.ok(!log.errors[0].includes('sk-test-123'), 'KEY LEAKED: ' + log.errors[0]);
-    assert.ok(log.errors[0].startsWith('PromptToCode: 401'), log.errors[0]);
+    assert.ok(log.errors[0].startsWith('VibeToCode: 401'), log.errors[0]);
   });
 
   await t('server 500 -> error shown, nothing inserted', async () => {
@@ -360,7 +360,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   await t('http to a public host WITH a key -> refused, key not sent anywhere', async () => {
-    secretStore.set('prompttocode.apiKey', 'sk-secret');
+    secretStore.set('vibetocode.apiKey', 'sk-secret');
     settings.apiBase = 'http://10.evil.com/v1';
     editor = makeEditor('');
     inputAnswer = 'q';
@@ -369,7 +369,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   await t('Tailscale address over http: refused by default with a hint, no request made', async () => {
-    secretStore.set('prompttocode.apiKey', 'sk-secret');
+    secretStore.set('vibetocode.apiKey', 'sk-secret');
     settings.apiBase = 'http://100.101.102.103:11434/v1';
     settings.allowTailscale = false;
     editor = makeEditor('');
@@ -401,8 +401,8 @@ server.listen(0, '127.0.0.1', async () => {
 
   await t('empty key input removes the stored key', async () => {
     inputAnswer = '';
-    await commands['prompttocode.setApiKey']();
-    assert.strictEqual(secretStore.has('prompttocode.apiKey'), false);
+    await commands['vibetocode.setApiKey']();
+    assert.strictEqual(secretStore.has('vibetocode.apiKey'), false);
   });
 
   await t('cancelling the quick box does nothing (no request)', async () => {
@@ -441,7 +441,7 @@ server.listen(0, '127.0.0.1', async () => {
     assert.ok(!('max_tokens' in requests[0].body), 'no token cap by default');
     assert.strictEqual(status.log, 'The user wants json parsing, so json.loads.');
     assert.ok(status.shows > 0, 'status bar was shown');
-    assert.strictEqual(itemFor('prompttocode.showReasoning').shown, false, 'status bar hidden when done');
+    assert.strictEqual(itemFor('vibetocode.showReasoning').shown, false, 'status bar hidden when done');
   });
 
   await t('OpenRouter style: reasoning field + reasoning_details are not double counted', async () => {
@@ -488,7 +488,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   await t('error event inside the stream -> shown, key scrubbed, nothing inserted', async () => {
-    secretStore.set('prompttocode.apiKey', 'sk-abc');
+    secretStore.set('vibetocode.apiKey', 'sk-abc');
     handler = sse([delta({ reasoning: 'x' }), { error: { message: 'rate limited sk-abc' } }]);
     editor = makeEditor('keep');
     inputAnswer = 'q';
@@ -540,7 +540,7 @@ server.listen(0, '127.0.0.1', async () => {
 
   await t('Set Reasoning Effort: preset saved globally and sent as reasoning_effort (OpenAI-style)', async () => {
     quickAnswer = (items) => items.find((i) => i.value === 'high');
-    await commands['prompttocode.setReasoningEffort']();
+    await commands['vibetocode.setReasoningEffort']();
     assert.deepStrictEqual(log.updated, ['reasoningEffort', 'high', 1]);
     assert.ok(/model default/.test(log.pickTitle), log.pickTitle);
     handler = reply('a');
@@ -561,14 +561,14 @@ server.listen(0, '127.0.0.1', async () => {
   await t('Set Reasoning Effort: custom value is sent exactly as typed; Model default clears it; Esc changes nothing', async () => {
     quickAnswer = (items) => items.find((i) => i.value === null);
     inputAnswer = ' xhigh ';
-    await commands['prompttocode.setReasoningEffort']();
+    await commands['vibetocode.setReasoningEffort']();
     assert.strictEqual(settings.reasoningEffort, 'xhigh');
     quickAnswer = (items) => items.find((i) => i.value === '');
-    await commands['prompttocode.setReasoningEffort']();
+    await commands['vibetocode.setReasoningEffort']();
     assert.strictEqual(settings.reasoningEffort, '');
     log.updated = null;
     quickAnswer = undefined;
-    await commands['prompttocode.setReasoningEffort']();
+    await commands['vibetocode.setReasoningEffort']();
     assert.strictEqual(log.updated, null);
   });
 
@@ -591,7 +591,7 @@ server.listen(0, '127.0.0.1', async () => {
 
   await t('memory ON: later requests include earlier exchanges; start of the request is byte-identical (cacheable)', async () => {
     settings.conversationMemory = true;
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     editor = makeEditor('');
     inputAnswer = 'make a page';
     handler = reply(HTML_V1);
@@ -611,7 +611,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   await t('memory ON: re-selecting the assistant reply (even re-indented) is NOT sent again', async () => {
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     editor = makeEditor('');
     inputAnswer = 'html page';
     handler = reply(HTML_V1);
@@ -636,7 +636,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   await t('memory ON: code that was edited since is sent in full', async () => {
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     editor = makeEditor('');
     inputAnswer = 'html page';
     handler = reply(HTML_V1);
@@ -651,7 +651,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   await t('memory ON: failed or empty requests are not remembered', async () => {
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     handler = (req, res) => { res.statusCode = 500; res.end('boom'); };
     editor = makeEditor('');
     inputAnswer = 'bad one';
@@ -667,7 +667,7 @@ server.listen(0, '127.0.0.1', async () => {
     editor = makeEditor('');
     inputAnswer = 'one';
     await ask();
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     assert.ok(/cleared \(\d+ exchange/.test(log.infos[log.infos.length - 1]), log.infos.join('|'));
     inputAnswer = 'two';
     await ask();
@@ -675,7 +675,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   await t('memory ON: over the context limit -> middle dropped, start + latest kept, pairs intact, prefix stable until the next trim', async () => {
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     settings.memoryContextTokens = 6000; // limit = 4800 estimated tokens, examples alone are ~1400
     const big = 'x'.repeat(1400);
     editor = makeEditor('');
@@ -708,18 +708,18 @@ server.listen(0, '127.0.0.1', async () => {
 
   await t('Toggle Conversation Memory flips the setting', async () => {
     settings.conversationMemory = false;
-    await commands['prompttocode.toggleMemory']();
+    await commands['vibetocode.toggleMemory']();
     assert.strictEqual(settings.conversationMemory, true);
-    await commands['prompttocode.toggleMemory']();
+    await commands['vibetocode.toggleMemory']();
     assert.strictEqual(settings.conversationMemory, false);
   });
 
   settings.conversationMemory = false;
-  await commands['prompttocode.clearMemory']();
+  await commands['vibetocode.clearMemory']();
 
   // ---------- context indicator ----------
   const withUsage = (content, usage) => sse([delta({ content }), { choices: [], usage }]);
-  const memItem = () => itemFor('prompttocode.memoryMenu');
+  const memItem = () => itemFor('vibetocode.memoryMenu');
 
   await t('indicator is hidden while memory is off', async () => {
     settings.conversationMemory = false;
@@ -732,7 +732,7 @@ server.listen(0, '127.0.0.1', async () => {
 
   await t('indicator: real usage from the stream, with cache share; request asks for usage', async () => {
     settings.conversationMemory = true;
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     assert.ok(/^\$\(comment-discussion\) ~/.test(memItem().text), 'estimate (~) before any usage: ' + memItem().text);
     handler = withUsage('x = 1', { prompt_tokens: 2000, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 1800 } });
     editor = makeEditor('');
@@ -780,7 +780,7 @@ server.listen(0, '127.0.0.1', async () => {
     inputAnswer = 'q';
     await ask();
     assert.ok(!/~/.test(memItem().text));
-    await commands['prompttocode.clearMemory']();
+    await commands['vibetocode.clearMemory']();
     assert.ok(/~/.test(memItem().text) && /1 exchange|0 exchange/.test(memItem().tooltip));
   });
 
@@ -831,7 +831,7 @@ server.listen(0, '127.0.0.1', async () => {
   await t('Memory Menu: clear, set context size (validated), turn off', async () => {
     quickAnswer = (items) => items.find((i) => i.id === 'size');
     inputAnswer = (o) => { assert.ok(o.validateInput('12')); assert.ok(o.validateInput('abc')); assert.strictEqual(o.validateInput('64000'), undefined); return '64000'; };
-    await commands['prompttocode.memoryMenu']();
+    await commands['vibetocode.memoryMenu']();
     assert.strictEqual(settings.memoryContextTokens, 64000);
     settings.memoryContextTokens = 32000;
     handler = reply('a');
@@ -839,10 +839,10 @@ server.listen(0, '127.0.0.1', async () => {
     inputAnswer = 'q';
     await ask();
     quickAnswer = (items) => items.find((i) => i.id === 'clear');
-    await commands['prompttocode.memoryMenu']();
+    await commands['vibetocode.memoryMenu']();
     assert.ok(/cleared \(/.test(log.infos[log.infos.length - 1]));
     quickAnswer = (items) => items.find((i) => i.id === 'off');
-    await commands['prompttocode.memoryMenu']();
+    await commands['vibetocode.memoryMenu']();
     assert.strictEqual(settings.conversationMemory, false);
     assert.ok(!memItem().shown, 'hidden once memory is off');
     quickAnswer = undefined;
@@ -861,7 +861,7 @@ server.listen(0, '127.0.0.1', async () => {
     assert.strictEqual(requests.length, 0);
     assert.strictEqual(log.inputs.length, 0, 'no box opens');
     assert.ok(/strongModel/.test(log.warnings[0]), log.warnings[0]);
-    assert.strictEqual(log.opened, 'prompttocode.strongModel');
+    assert.strictEqual(log.opened, 'vibetocode.strongModel');
     assert.strictEqual(editor.text, 'keep');
     warnAnswer = undefined;
   });
@@ -908,7 +908,7 @@ server.listen(0, '127.0.0.1', async () => {
 
   await t('strong, memory ON: one shared conversation across both models', async () => {
     settings.conversationMemory = true;
-    commands['prompttocode.clearMemory']();
+    commands['vibetocode.clearMemory']();
     editor = makeEditor('def f():\n    pass', [0, 0, 1, 8]);
     inputAnswer = 'add a docstring';
     handler = reply('def f():\n    "\"\"Doc.\"\"\"\n    pass');
@@ -923,7 +923,7 @@ server.listen(0, '127.0.0.1', async () => {
     assert.ok(/add a docstring/.test(sent), 'strong request sees the fast request');
     assert.ok(/Doc\./.test(sent), 'and the fast reply');
     settings.conversationMemory = false;
-    commands['prompttocode.clearMemory']();
+    commands['vibetocode.clearMemory']();
   });
 
   await t('strong: reasoning-budget error names the strong setting', async () => {
@@ -939,12 +939,12 @@ server.listen(0, '127.0.0.1', async () => {
     settings.reasoningEffort = 'low';
     settings.strongReasoningEffort = '';
     quickAnswer = (items) => items.find((i) => i.value === 'high');
-    await commands['prompttocode.setStrongReasoningEffort']();
+    await commands['vibetocode.setStrongReasoningEffort']();
     assert.strictEqual(settings.strongReasoningEffort, 'high');
     assert.strictEqual(settings.reasoningEffort, 'low', 'fast setting untouched');
     assert.ok(/^Strong reasoning effort \(now model default/.test(log.pickTitle), log.pickTitle);
     quickAnswer = (items) => items.find((i) => i.value === '');
-    await commands['prompttocode.setStrongReasoningEffort']();
+    await commands['vibetocode.setStrongReasoningEffort']();
     assert.strictEqual(settings.strongReasoningEffort, '');
     quickAnswer = undefined;
     settings.reasoningEffort = '';

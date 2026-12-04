@@ -58,13 +58,13 @@ function checkEndpoint(base, apiKey, opts) {
   try {
     u = new URL(base);
   } catch {
-    return { error: 'prompttocode.apiBase is not a valid URL.' };
+    return { error: 'vibetocode.apiBase is not a valid URL.' };
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-    return { error: 'prompttocode.apiBase must start with https:// or http://.' };
+    return { error: 'vibetocode.apiBase must start with https:// or http://.' };
   }
   if (u.username || u.password) {
-    return { error: 'Do not put credentials in prompttocode.apiBase. Use "PromptToCode: Set API Key".' };
+    return { error: 'Do not put credentials in vibetocode.apiBase. Use "VibeToCode: Set API Key".' };
   }
   const local = isPrivateHost(u.hostname, opts);
   if (u.protocol === 'http:' && !local) {
@@ -72,12 +72,12 @@ function checkEndpoint(base, apiKey, opts) {
       error:
         'Refusing plain http to a non-local host: your code and key would travel unencrypted. Use https.' +
         (isTailscaleHost(u.hostname)
-          ? ' This looks like a Tailscale device: turn on "prompttocode.allowTailscale" to allow http to it.'
+          ? ' This looks like a Tailscale device: turn on "vibetocode.allowTailscale" to allow http to it.'
           : '')
     };
   }
   if (!apiKey && !local) {
-    return { error: 'No API key set. Run "PromptToCode: Set API Key".' };
+    return { error: 'No API key set. Run "VibeToCode: Set API Key".' };
   }
   return { url: u.href.replace(/\/+$/, '') + '/chat/completions' };
 }

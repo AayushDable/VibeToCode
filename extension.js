@@ -16,7 +16,7 @@ const {
   fitIndent
 } = require('./lib');
 
-const SECRET_KEY = 'prompttocode.apiKey';
+const SECRET_KEY = 'vibetocode.apiKey';
 
 let lastQuery = '';
 let lastInstruction = '';
@@ -91,7 +91,7 @@ function tierConfig(c, tier) {
       tier,
       model: String(c.get('strongModel') || '').trim(),
       effort: c.get('strongReasoningEffort'),
-      effortSetting: 'prompttocode.strongReasoningEffort',
+      effortSetting: 'vibetocode.strongReasoningEffort',
       label: 'Strong'
     };
   }
@@ -99,7 +99,7 @@ function tierConfig(c, tier) {
     tier: 'fast',
     model: String(c.get('model') || '').trim(),
     effort: c.get('reasoningEffort'),
-    effortSetting: 'prompttocode.reasoningEffort',
+    effortSetting: 'vibetocode.reasoningEffort',
     label: 'Fast'
   };
 }
@@ -109,14 +109,14 @@ let memItem = null;
 function getMemItem() {
   if (!memItem) {
     memItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 900);
-    memItem.command = 'prompttocode.memoryMenu';
+    memItem.command = 'vibetocode.memoryMenu';
   }
   return memItem;
 }
 
 // Refresh the bottom-right context indicator. Shown only while memory is on.
 function updateMemoryStatus() {
-  const c = vscode.workspace.getConfiguration('prompttocode');
+  const c = vscode.workspace.getConfiguration('vibetocode');
   const item = getMemItem();
   if (!c.get('conversationMemory') || c.get('showMemoryStatus') === false) {
     item.hide();
@@ -142,7 +142,7 @@ function updateMemoryStatus() {
     '$(comment-discussion) ' + (real ? '' : '~') + fmtTokens(used) + ' / ' + fmtTokens(ctxTokens) +
     (cachedPct !== null ? ' · ' + cachedPct + '% cached' : '');
   item.tooltip =
-    'PromptToCode conversation memory\n' +
+    'VibeToCode conversation memory\n' +
     (real && lastUsage.model ? 'Last request: ' + lastUsage.model + '\n' : '') +
     history.length / 2 + ' exchange(s) remembered\n' +
     'Context: ' + (real ? '' : '~') + Math.round(used) + ' of ' + ctxTokens + ' tokens (' + pct + '%)' +
@@ -204,7 +204,7 @@ function memorySystem(c) {
 // Build and send one request, either independent (memory off: exactly the old behavior)
 // or as the next turn of the conversation. kind: 'quick' | 'implement' | 'rewrite'.
 async function converse(ctx, kind, lang, p, hooks, tier = 'fast') {
-  const c = vscode.workspace.getConfiguration('prompttocode');
+  const c = vscode.workspace.getConfiguration('vibetocode');
   const tc = tierConfig(c, tier);
   hooks = { ...hooks, model: tc.model, effort: tc.effort, effortSetting: tc.effortSetting };
   if (!c.get('conversationMemory')) {
@@ -236,7 +236,7 @@ async function converse(ctx, kind, lang, p, hooks, tier = 'fast') {
   if (history.length < before && vscode.window.setStatusBarMessage) {
     const n = (before - history.length) / 2;
     vscode.window.setStatusBarMessage(
-      'PromptToCode: context full, dropped ' + n + ' exchange' + (n === 1 ? '' : 's') + ' from the middle of the conversation',
+      'VibeToCode: context full, dropped ' + n + ' exchange' + (n === 1 ? '' : 's') + ' from the middle of the conversation',
       6000
     );
   }
@@ -267,13 +267,13 @@ let reasoningLog = null;
 function getStatus() {
   if (!statusItem) {
     statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 1000);
-    statusItem.command = 'prompttocode.showReasoning';
+    statusItem.command = 'vibetocode.showReasoning';
   }
   return statusItem;
 }
 
 function getLog() {
-  if (!reasoningLog) reasoningLog = vscode.window.createOutputChannel('PromptToCode Reasoning');
+  if (!reasoningLog) reasoningLog = vscode.window.createOutputChannel('VibeToCode Reasoning');
   return reasoningLog;
 }
 
@@ -292,8 +292,8 @@ function createReporter(show) {
     if (!show) return;
     item.text =
       phase === 'code'
-        ? '$(sync~spin) PromptToCode: writing code…'
-        : '$(sync~spin) ' + (reasoning ? 'Thinking: ' + tail(reasoning, 70) : 'PromptToCode: waiting…');
+        ? '$(sync~spin) VibeToCode: writing code…'
+        : '$(sync~spin) ' + (reasoning ? 'Thinking: ' + tail(reasoning, 70) : 'VibeToCode: waiting…');
     item.tooltip = reasoning
       ? 'Reasoning (click for full text)\n\n' + tail(reasoning, 600)
       : 'Waiting for the model…';
@@ -330,7 +330,7 @@ function createReporter(show) {
 const noStreamOptions = new Set();
 
 async function llm(ctx, system, user, shots = [], hooks = {}, past = []) {
-  const c = vscode.workspace.getConfiguration('prompttocode');
+  const c = vscode.workspace.getConfiguration('vibetocode');
   const key = await getKey(ctx);
   const check = checkEndpoint(c.get('apiBase'), key, { allowTailscale: c.get('allowTailscale') === true });
   if (check.error) throw new Error(check.error);
@@ -476,7 +476,7 @@ async function llm(ctx, system, user, shots = [], hooks = {}, past = []) {
   const out = clean(content);
   if (!out && reasoning) {
     throw new Error(
-      'The model used its whole token budget thinking and wrote no code. Lower "' + (hooks.effortSetting || 'prompttocode.reasoningEffort') + '", or set "prompttocode.implementMaxTokens" to 0.'
+      'The model used its whole token budget thinking and wrote no code. Lower "' + (hooks.effortSetting || 'vibetocode.reasoningEffort') + '", or set "vibetocode.implementMaxTokens" to 0.'
     );
   }
   return out;
@@ -488,7 +488,7 @@ async function run(ed, work, title = 'Thinking...') {
   // VS Code bumps this number on every change to the document. It is compared again after
   // the model answers, to notice edits made during the wait.
   const versionBefore = doc.version;
-  const show = vscode.workspace.getConfiguration('prompttocode').get('showReasoning') !== false;
+  const show = vscode.workspace.getConfiguration('vibetocode').get('showReasoning') !== false;
   getLog().clear();
   const rep = createReporter(show);
   let out;
@@ -506,7 +506,7 @@ async function run(ed, work, title = 'Thinking...') {
   // may now point at different text, so insert nothing rather than overwrite the wrong code.
   if (doc.version !== versionBefore) {
     vscode.window.showWarningMessage(
-      'PromptToCode: the file changed while the model was working, so nothing was inserted. Run it again.'
+      'VibeToCode: the file changed while the model was working, so nothing was inserted. Run it again.'
     );
     return;
   }
@@ -541,30 +541,30 @@ async function run(ed, work, title = 'Thinking...') {
   const applied = await ed.edit((b) => b.replace(range, text));
   if (!applied) {
     vscode.window.showWarningMessage(
-      'PromptToCode: VS Code could not apply the edit (the file may be read-only or closed). Nothing was changed.'
+      'VibeToCode: VS Code could not apply the edit (the file may be read-only or closed). Nothing was changed.'
     );
   }
 }
 
 async function askFlow(ctx, tier) {
   const ed = vscode.window.activeTextEditor;
-  const c = vscode.workspace.getConfiguration('prompttocode');
+  const c = vscode.workspace.getConfiguration('vibetocode');
   const tc = tierConfig(c, tier);
   if (!tc.model) {
     // Strong model not set: say so, never quietly use the fast model instead.
     if (tier === 'strong') {
       const btn = 'Open Setting';
       const pick = await vscode.window.showWarningMessage(
-        'PromptToCode: no strong model set. Choose one in "prompttocode.strongModel" to use Ctrl+Shift+I.',
+        'VibeToCode: no strong model set. Choose one in "vibetocode.strongModel" to use Ctrl+Shift+I.',
         btn
       );
-      if (pick === btn) await vscode.commands.executeCommand('workbench.action.openSettings', 'prompttocode.strongModel');
+      if (pick === btn) await vscode.commands.executeCommand('workbench.action.openSettings', 'vibetocode.strongModel');
     } else {
-      vscode.window.showErrorMessage('PromptToCode: no model set. Choose one in "prompttocode.model".');
+      vscode.window.showErrorMessage('VibeToCode: no model set. Choose one in "vibetocode.model".');
     }
     return;
   }
-  const title = 'PromptToCode · ' + (tier === 'strong' ? 'Strong · ' : '') + tc.model;
+  const title = 'VibeToCode · ' + (tier === 'strong' ? 'Strong · ' : '') + tc.model;
   const progress = tier === 'strong' ? 'Thinking (' + tc.model + ')...' : 'Thinking...';
   try {
     // Mode 2: text is highlighted -> replace the selection.
@@ -612,12 +612,12 @@ async function askFlow(ctx, tier) {
       vscode.window.showInformationMessage('Copied: ' + out);
     }
   } catch (e) {
-    vscode.window.showErrorMessage('PromptToCode: ' + e.message);
+    vscode.window.showErrorMessage('VibeToCode: ' + e.message);
   }
 }
 
 async function pickEffort(key, label) {
-  const c = vscode.workspace.getConfiguration('prompttocode');
+  const c = vscode.workspace.getConfiguration('vibetocode');
   const cur = String(c.get(key) || '').trim();
   const presets = [
     { label: 'Model default', description: 'send nothing', value: '' },
@@ -646,7 +646,7 @@ async function pickEffort(key, label) {
   }
   await c.update(key, v, vscode.ConfigurationTarget.Global);
   vscode.window.showInformationMessage(
-    'PromptToCode: ' + label.toLowerCase() + 'easoning effort ' + (v ? 'set to "' + v + '".' : 'reset to the model default.')
+    'VibeToCode: ' + label.toLowerCase() + 'easoning effort ' + (v ? 'set to "' + v + '".' : 'reset to the model default.')
   );
 }
 
@@ -655,12 +655,12 @@ exports.activate = (ctx) => {
   if (vscode.workspace.onDidChangeConfiguration) {
     ctx.subscriptions.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('prompttocode')) updateMemoryStatus();
+        if (e.affectsConfiguration('vibetocode')) updateMemoryStatus();
       })
     );
   }
   ctx.subscriptions.push(
-    vscode.commands.registerCommand('prompttocode.setApiKey', async () => {
+    vscode.commands.registerCommand('vibetocode.setApiKey', async () => {
       const v = await vscode.window.showInputBox({
         prompt: 'API key (stored in your OS keychain). Leave empty to remove it.',
         password: true,
@@ -669,40 +669,40 @@ exports.activate = (ctx) => {
       if (v === undefined) return;
       if (v.trim()) {
         await ctx.secrets.store(SECRET_KEY, v.trim());
-        vscode.window.showInformationMessage('PromptToCode: API key saved.');
+        vscode.window.showInformationMessage('VibeToCode: API key saved.');
       } else {
         await ctx.secrets.delete(SECRET_KEY);
-        vscode.window.showInformationMessage('PromptToCode: API key removed.');
+        vscode.window.showInformationMessage('VibeToCode: API key removed.');
       }
     }),
 
-    vscode.commands.registerCommand('prompttocode.setReasoningEffort', () => pickEffort('reasoningEffort', 'R')),
+    vscode.commands.registerCommand('vibetocode.setReasoningEffort', () => pickEffort('reasoningEffort', 'R')),
 
-    vscode.commands.registerCommand('prompttocode.setStrongReasoningEffort', () => pickEffort('strongReasoningEffort', 'Strong r')),
+    vscode.commands.registerCommand('vibetocode.setStrongReasoningEffort', () => pickEffort('strongReasoningEffort', 'Strong r')),
 
-    vscode.commands.registerCommand('prompttocode.clearMemory', () => {
+    vscode.commands.registerCommand('vibetocode.clearMemory', () => {
       const n = history.length / 2;
       history = [];
       lastUsage = null;
       updateMemoryStatus();
       vscode.window.showInformationMessage(
-        'PromptToCode: memory cleared' + (n ? ' (' + n + ' exchange' + (n === 1 ? '' : 's') + ').' : '.')
+        'VibeToCode: memory cleared' + (n ? ' (' + n + ' exchange' + (n === 1 ? '' : 's') + ').' : '.')
       );
     }),
 
-    vscode.commands.registerCommand('prompttocode.memoryMenu', async () => {
-      const c = vscode.workspace.getConfiguration('prompttocode');
+    vscode.commands.registerCommand('vibetocode.memoryMenu', async () => {
+      const c = vscode.workspace.getConfiguration('vibetocode');
       const pick = await vscode.window.showQuickPick(
         [
           { label: 'Clear memory', description: history.length / 2 + ' exchange(s)', id: 'clear' },
           { label: 'Set context size…', description: 'now ' + (c.get('memoryContextTokens') || 32000) + ' tokens', id: 'size' },
           { label: 'Turn memory off', id: 'off' }
         ],
-        { title: 'PromptToCode conversation memory' }
+        { title: 'VibeToCode conversation memory' }
       );
       if (!pick) return;
-      if (pick.id === 'clear') return vscode.commands.executeCommand('prompttocode.clearMemory');
-      if (pick.id === 'off') return vscode.commands.executeCommand('prompttocode.toggleMemory');
+      if (pick.id === 'clear') return vscode.commands.executeCommand('vibetocode.clearMemory');
+      if (pick.id === 'off') return vscode.commands.executeCommand('vibetocode.toggleMemory');
       const v = await vscode.window.showInputBox({
         prompt: "Your model's context window, in tokens",
         value: String(c.get('memoryContextTokens') || 32000),
@@ -713,19 +713,19 @@ exports.activate = (ctx) => {
       updateMemoryStatus();
     }),
 
-    vscode.commands.registerCommand('prompttocode.toggleMemory', async () => {
-      const c = vscode.workspace.getConfiguration('prompttocode');
+    vscode.commands.registerCommand('vibetocode.toggleMemory', async () => {
+      const c = vscode.workspace.getConfiguration('vibetocode');
       const on = !c.get('conversationMemory');
       await c.update('conversationMemory', on, vscode.ConfigurationTarget.Global);
       updateMemoryStatus();
-      vscode.window.showInformationMessage('PromptToCode: conversation memory ' + (on ? 'on.' : 'off.'));
+      vscode.window.showInformationMessage('VibeToCode: conversation memory ' + (on ? 'on.' : 'off.'));
     }),
 
-    vscode.commands.registerCommand('prompttocode.showReasoning', () => getLog().show(true)),
+    vscode.commands.registerCommand('vibetocode.showReasoning', () => getLog().show(true)),
 
-    vscode.commands.registerCommand('prompttocode.ask', () => askFlow(ctx, 'fast')),
+    vscode.commands.registerCommand('vibetocode.ask', () => askFlow(ctx, 'fast')),
 
-    vscode.commands.registerCommand('prompttocode.askStrong', () => askFlow(ctx, 'strong'))
+    vscode.commands.registerCommand('vibetocode.askStrong', () => askFlow(ctx, 'strong'))
   );
 };
 
