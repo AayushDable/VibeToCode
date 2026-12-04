@@ -1,6 +1,6 @@
 # PromptToCode
 
-*Text → code, or code + text → code. One key.*
+*Prompt → code, or code + prompt → code. One key.*
 
 > **About this extension:** Vibe coded (written with AI assistance) and human reviewed: the author reads the source before every release. It has no runtime dependencies, no telemetry, and talks only to the endpoint you configure.
 
