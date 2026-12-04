@@ -5,6 +5,14 @@
   "version": "1.0.0",
   "publisher": "ashtinkers",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AayushDable/TextToCode.git"
+  },
+  "homepage": "https://github.com/AayushDable/TextToCode#readme",
+  "bugs": {
+    "url": "https://github.com/AayushDable/TextToCode/issues"
+  },
   "icon": "icon.png",
   "engines": {
     "vscode": "^1.85.0"
