@@ -22,21 +22,21 @@ Press `Esc` to cancel. Your last instruction is pre-filled and selected, so you 
 
 | Key | Mac | Model | Use it for |
 | --- | --- | --- | --- |
-| `Ctrl+I` | `Cmd+I` | **Fast** (`texttocode.model`) | Everyday edits, instant answers |
-| `Ctrl+Shift+I` | `Cmd+Shift+I` | **Strong** (`texttocode.strongModel`) | Harder requests that need a smarter model |
+| `Ctrl+I` | `Cmd+I` | **Fast** (`prompttocode.model`) | Everyday edits, instant answers |
+| `Ctrl+Shift+I` | `Cmd+Shift+I` | **Strong** (`prompttocode.strongModel`) | Harder requests that need a smarter model |
 
 - For the fast model, a low-latency **instruct or minimal-reasoning** model is recommended, so replies come back almost immediately. Reasoning models work too, they are just slower.
-- The strong model has its own reasoning effort (`texttocode.strongReasoningEffort`).
+- The strong model has its own reasoning effort (`prompttocode.strongReasoningEffort`).
 - Both models share the **same endpoint, API key and conversation**. Ask the fast model for a first version, then ask the strong model to improve it.
 - The input box title shows which model you are talking to.
 - If no strong model is set, `Ctrl+Shift+I` tells you and offers to open the setting. It never quietly uses the fast model.
 
 ## Conversation memory
 
-Turn on `texttocode.conversationMemory` (or run **PromptToCode: Toggle Conversation Memory**) and the model remembers your earlier requests and its own replies. Follow-ups like "now make it longer" or "add error handling" refer to what it just wrote. Memory is off by default; with it off, every request is independent.
+Turn on `prompttocode.conversationMemory` (or run **PromptToCode: Toggle Conversation Memory**) and the model remembers your earlier requests and its own replies. Follow-ups like "now make it longer" or "add error handling" refer to what it just wrote. Memory is off by default; with it off, every request is independent.
 
 - **Context indicator.** While memory is on, the status bar (bottom right) shows how full the context is, for example `12.4k / 32k · 91% cached`. Click it to clear memory, set the context size, or turn memory off. It turns warning-colored from 70%. The numbers come from the token usage your server reports; if it reports none, the figure is an estimate marked `~`. The cached share appears when the provider reports it.
-- **Full context.** Set `texttocode.memoryContextTokens` to your model's context size. When the conversation would use more than 80% of it, the middle is dropped and the start and the latest edits are kept. It trims in one go to about 70%, so the start of each request stays identical (friendly to provider prompt caches) until the next trim.
+- **Full context.** Set `prompttocode.memoryContextTokens` to your model's context size. When the conversation would use more than 80% of it, the middle is dropped and the start and the latest edits are kept. It trims in one go to about 70%, so the start of each request stays identical (friendly to provider prompt caches) until the next trim.
 - **Re-selected code.** If you select exactly the code the model wrote last (indentation doesn't matter), it isn't sent a second time.
 - **Clearing.** **PromptToCode: Clear Memory** starts fresh. History lives in memory only and is gone when the window reloads. Only the final code is remembered, never the reasoning.
 - **Two models, one memory.** Both models read and write the same conversation. Token counts are calibrated per model, but the context limit is one setting, so set it to the smaller of your two models' windows.
@@ -48,17 +48,17 @@ Replies stream in. While a reasoning model thinks, its reasoning scrolls in the 
 ## Setup
 
 1. Run **PromptToCode: Set API Key** from the Command Palette and paste your key. It is stored in your OS keychain, not in a settings file. Local servers on your own network don't need one.
-2. Set the endpoint and models in settings (search `texttocode`):
-   - `texttocode.apiBase`: defaults to OpenRouter. Also works with Ollama, llama.cpp, OpenAI and any other OpenAI-style endpoint, e.g. `http://localhost:11434/v1`.
-   - `texttocode.model`: your fast model.
-   - `texttocode.strongModel`: your strong model (optional).
+2. Set the endpoint and models in settings (search `prompttocode`):
+   - `prompttocode.apiBase`: defaults to OpenRouter. Also works with Ollama, llama.cpp, OpenAI and any other OpenAI-style endpoint, e.g. `http://localhost:11434/v1`.
+   - `prompttocode.model`: your fast model.
+   - `prompttocode.strongModel`: your strong model (optional).
 
 ### Using a model on another machine over Tailscale
 
 Plain `http://` is normally refused for anything that is not on your own machine or private network. If your model runs on another device on your [Tailscale](https://tailscale.com) network (for example Ollama on a home server):
 
-1. Turn on `texttocode.allowTailscale` in your settings. It is off by default.
-2. Set `texttocode.apiBase` to the device's Tailscale address, for example `http://my-pc.tailnet-name.ts.net:11434/v1` or `http://100.101.102.103:11434/v1`.
+1. Turn on `prompttocode.allowTailscale` in your settings. It is off by default.
+2. Set `prompttocode.apiBase` to the device's Tailscale address, for example `http://my-pc.tailnet-name.ts.net:11434/v1` or `http://100.101.102.103:11434/v1`.
 
 Short names such as `http://my-pc:11434` are not accepted. Use the full `.ts.net` name or the `100.x.x.x` address. Like other local addresses, Tailscale devices do not need an API key.
 
@@ -66,23 +66,23 @@ Short names such as `http://my-pc:11434` are not accepted. Use the full `.ts.net
 
 | Setting | Meaning |
 | --- | --- |
-| `texttocode.apiBase` | OpenAI-style endpoint, e.g. `http://localhost:11434/v1` or `https://openrouter.ai/api/v1` |
-| `texttocode.allowTailscale` | Allow plain `http://` to Tailscale devices (`100.64.0.0/10` addresses and `*.ts.net` names). Off by default |
-| `texttocode.model` | Fast model, used by `Ctrl+I` |
-| `texttocode.strongModel` | Strong model, used by `Ctrl+Shift+I`. Same endpoint and key as the fast model |
-| `texttocode.reasoningEffort` | How hard the fast model thinks: `minimal`, `low`, `medium`, `high`, or any value your provider supports. Empty = model default. Quick way: **PromptToCode: Set Reasoning Effort** |
-| `texttocode.strongReasoningEffort` | Same, for the strong model only. Empty = model default (the fast model's value is not reused). Quick way: **PromptToCode: Set Strong Reasoning Effort** |
-| `texttocode.conversationMemory` | Remember earlier requests and replies (off by default) |
-| `texttocode.memoryContextTokens` | Your model's context size; the middle of the conversation is dropped past 80% of it (default 32000) |
-| `texttocode.showMemoryStatus` | Show the context indicator while memory is on (default on) |
-| `texttocode.showReasoning` | Show streaming reasoning in the status bar |
-| `texttocode.timeoutSeconds` | Give up after this long with no data from the model (default 120) |
-| `texttocode.temperature` | Sampling temperature; `-1` omits it (some reasoning models reject it) |
-| `texttocode.implementMaxTokens` | Optional cap on reply length. `0` (default) = no cap; keep it `0` for reasoning models |
-| `texttocode.systemPrompt` | Prompt for the quick box (nothing selected) |
-| `texttocode.implementPrompt` | Prompt for implementing a selected stub |
-| `texttocode.rewritePrompt` | Prompt for rewriting a selection with your instruction |
-| `texttocode.copyQueryToClipboard` | Also copy what you type in the box |
+| `prompttocode.apiBase` | OpenAI-style endpoint, e.g. `http://localhost:11434/v1` or `https://openrouter.ai/api/v1` |
+| `prompttocode.allowTailscale` | Allow plain `http://` to Tailscale devices (`100.64.0.0/10` addresses and `*.ts.net` names). Off by default |
+| `prompttocode.model` | Fast model, used by `Ctrl+I` |
+| `prompttocode.strongModel` | Strong model, used by `Ctrl+Shift+I`. Same endpoint and key as the fast model |
+| `prompttocode.reasoningEffort` | How hard the fast model thinks: `minimal`, `low`, `medium`, `high`, or any value your provider supports. Empty = model default. Quick way: **PromptToCode: Set Reasoning Effort** |
+| `prompttocode.strongReasoningEffort` | Same, for the strong model only. Empty = model default (the fast model's value is not reused). Quick way: **PromptToCode: Set Strong Reasoning Effort** |
+| `prompttocode.conversationMemory` | Remember earlier requests and replies (off by default) |
+| `prompttocode.memoryContextTokens` | Your model's context size; the middle of the conversation is dropped past 80% of it (default 32000) |
+| `prompttocode.showMemoryStatus` | Show the context indicator while memory is on (default on) |
+| `prompttocode.showReasoning` | Show streaming reasoning in the status bar |
+| `prompttocode.timeoutSeconds` | Give up after this long with no data from the model (default 120) |
+| `prompttocode.temperature` | Sampling temperature; `-1` omits it (some reasoning models reject it) |
+| `prompttocode.implementMaxTokens` | Optional cap on reply length. `0` (default) = no cap; keep it `0` for reasoning models |
+| `prompttocode.systemPrompt` | Prompt for the quick box (nothing selected) |
+| `prompttocode.implementPrompt` | Prompt for implementing a selected stub |
+| `prompttocode.rewritePrompt` | Prompt for rewriting a selection with your instruction |
+| `prompttocode.copyQueryToClipboard` | Also copy what you type in the box |
 
 ## Keyboard shortcuts
 
@@ -94,7 +94,7 @@ Short names such as `http://my-pc:11434` are not accepted. Use the full `.ts.net
 - No telemetry.
 - The reply is inserted as text. It is never executed. Review it before running it.
 - Settings are user-level only, so a project's `.vscode/settings.json` cannot redirect your requests or key.
-- Plain `http://` is refused for anything except localhost and private-network addresses. If you use [Tailscale](https://tailscale.com), turn on `texttocode.allowTailscale` to also allow Tailscale devices (`100.64.0.0/10` addresses and `*.ts.net` names). It is off by default.
+- Plain `http://` is refused for anything except localhost and private-network addresses. If you use [Tailscale](https://tailscale.com), turn on `prompttocode.allowTailscale` to also allow Tailscale devices (`100.64.0.0/10` addresses and `*.ts.net` names). It is off by default.
 - Requests time out when the model goes silent for 120 seconds (configurable).
 
 ## Disclaimer
