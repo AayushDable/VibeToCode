@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}';">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent observer</title>
+<style nonce="{{nonce}}">
+  :root {
+    --line: var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, .35)));
+    --muted: var(--vscode-descriptionForeground, rgba(128, 128, 128, .9));
+    --mono: var(--vscode-editor-font-family, ui-monospace, Menlo, Consolas, monospace);
+    --code-bg: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, .15));
+    --c-system: var(--vscode-charts-purple, #b180d7);
+    --c-examples: var(--vscode-charts-yellow, #e2c08d);
+    --c-history: var(--vscode-charts-blue, #4fa3ff);
+    --c-new: var(--vscode-charts-green, #5cb85c);
+    --c-decision: var(--vscode-charts-blue, #4fa3ff);
+    --c-warn: var(--vscode-editorWarning-foreground, #cca700);
+    --c-error: var(--vscode-errorForeground, #f14c4c);
+    --c-ok: var(--vscode-charts-green, #5cb85c);
+    --you: color-mix(in srgb, var(--vscode-focusBorder, #4fa3ff) 24%, transparent);
+    --card: color-mix(in srgb, var(--vscode-foreground, #ccc) 7%, transparent);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    color: var(--vscode-foreground);
+    font: var(--vscode-font-size, 13px) / 1.45 var(--vscode-font-family, system-ui, sans-serif);
+    padding-bottom: 24px;
+  }
+  button {
+    font: inherit; color: var(--vscode-button-secondaryForeground, inherit);
+    background: var(--vscode-button-secondaryBackground, transparent);
+    border: 1px solid transparent; border-radius: 3px; padding: 2px 8px; cursor: pointer;
+  }
+  button:hover { background: var(--vscode-button-secondaryHoverBackground, var(--card)); }
+  button:focus-visible, summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+  button.quiet { background: transparent; color: var(--vscode-textLink-foreground); padding: 0 2px; }
+  button.quiet:hover { text-decoration: underline; background: transparent; }
+  pre {
+    margin: 4px 0 0; padding: 6px 8px; background: var(--code-bg); border-radius: 4px;
+    font: 12px / 1.45 var(--mono); white-space: pre-wrap; word-break: break-word;
+    max-height: 260px; overflow: auto;
+  }
+  details > summary { cursor: pointer; color: var(--muted); user-select: none; }
+  details > summary:hover { color: var(--vscode-foreground); }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+
+  /* top bar */
+  #bar {
+    position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+    padding: 6px 10px; border-bottom: 1px solid var(--line);
+    background: var(--vscode-sideBar-background, var(--vscode-editor-background, Canvas));
+  }
+  #bar .spacer { flex: 1 1 8px; }
+  #rec { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  #rec.on .dot { background: var(--c-error); }
+  .live .dot, .dot.live { background: var(--c-decision); animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .live .dot, .dot.live { animation: none; } }
+
+  /* state panel */
+  #state { margin: 8px 10px 0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  #state summary { font-weight: 600; color: var(--vscode-foreground); }
+  #state .grid { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin-top: 6px; }
+  #state .grid > :nth-child(odd) { color: var(--muted); }
+  .fill { position: relative; height: 6px; border-radius: 3px; background: var(--card); margin: 5px 0 2px; }
+  .fill > i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--c-history); }
+  .fill > i.hot { background: var(--c-warn); }
+  .fill > b { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--muted); }
+  .snap { display: flex; gap: 6px; align-items: baseline; }
+  .snap.gone { color: var(--muted); }
+
+  /* empty */
+  #empty { padding: 28px 18px; color: var(--muted); }
+  #empty strong { color: var(--vscode-foreground); font-weight: 600; }
+
+  /* runs */
+  #runs { padding: 8px 10px 0; display: grid; gap: 8px; }
+  .run { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .run-head {
+    display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; width: 100%; text-align: left;
+    padding: 7px 10px; border-radius: 0; background: var(--card); color: var(--vscode-foreground);
+  }
+  .run-head:hover { background: color-mix(in srgb, var(--vscode-foreground, #ccc) 11%, transparent); }
+  .run-title { font-weight: 600; }
+  .run-time { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+  .run-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 3px 6px; align-items: center; }
+  .pill { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); }
+  .status { font-size: 11px; padding: 0 7px; border-radius: 9px; border: 1px solid currentColor; }
+  .status.running { color: var(--c-decision); }
+  .status.done { color: var(--c-ok); }
+  .status.error { color: var(--c-error); }
+  .status.cancelled, .status.discarded { color: var(--c-warn); }
+  .run.collapsed .run-body { display: none; }
+  .run-body { padding: 10px; display: grid; gap: 8px; border-top: 1px solid var(--line); }
+
+  /* chat */
+  .row { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .row.you { align-items: flex-end; }
+  .label { font-size: 11px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .label .t { font-variant-numeric: tabular-nums; margin-left: auto; }
+  .bubble { border-radius: 8px; padding: 7px 10px; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+  .you .bubble { background: var(--you); border-bottom-right-radius: 2px; max-width: 92%; }
+  .out .bubble, .in .bubble { background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 2px; }
+  .bubble .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+  /* extension notes sit in the middle, like system lines in a chat */
+  .note { border-left: 3px solid var(--line); padding: 1px 0 1px 9px; min-width: 0; }
+  .note.decision { border-color: var(--c-decision); }
+  .note.warn { border-color: var(--c-warn); }
+  .note.error { border-color: var(--c-error); }
+  .note-title { font-weight: 600; overflow-wrap: anywhere; }
+  .note.info .note-title { font-weight: 400; }
+  .note-detail { color: var(--muted); overflow-wrap: anywhere; }
+  .note-kind { font-size: 11px; color: var(--muted); }
+
+  /* what was sent: the stack bar is the one thing to read at a glance */
+  .stack { display: flex; height: 10px; border-radius: 3px; overflow: hidden; margin: 7px 0 5px; background: var(--card); gap: 1px; }
+  .stack > i { min-width: 3px; }
+  .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 2px 14px; font-size: 12px; }
+  .legend > span { display: flex; gap: 6px; align-items: baseline; white-space: nowrap; }
+  .legend em { font-style: normal; font-variant-numeric: tabular-nums; }
+  .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; align-self: center; }
+  .ctx { display: grid; gap: 4px; margin-top: 6px; }
+  .ctx details { border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; }
+  .ctx .who { font-weight: 600; color: var(--vscode-foreground); }
+
+  /* model replies */
+  .chips { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .chips b { color: var(--vscode-foreground); font-weight: 600; }
+  .err { color: var(--c-error); }
+  .waiting { color: var(--muted); font-style: italic; }
+
+  /* hunks */
+  .hunk { display: grid; grid-template-columns: max-content 1fr; gap: 0 8px; padding: 2px 0; align-items: baseline; }
+  .hunk .tag { font: 12px var(--mono); }
+  .hunk .anchor { grid-column: 2; color: var(--muted); font: 12px var(--mono); overflow-wrap: anywhere; }
+  .delta { font-variant-numeric: tabular-nums; color: var(--muted); margin-left: 6px; }
+  .add { color: var(--c-ok); }
+  .del { color: var(--c-error); }
+
+  /* result */
+  .result { border-radius: 6px; padding: 7px 10px; border: 1px solid var(--line); border-left-width: 3px; }
+  .result.done { border-left-color: var(--c-ok); }
+  .result.error { border-left-color: var(--c-error); }
+  .result.cancelled, .result.discarded { border-left-color: var(--c-warn); }
+  .result .head { font-weight: 600; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="rec" type="button" title="Start or pause recording"><span class="dot"></span><span id="rec-text">Recording</span></button>
+  <span class="spacer"></span>
+  <button id="fold" type="button" title="Expand or collapse every request">Collapse all</button>
+  <button id="copy" type="button" title="Copy the whole log as Markdown">Copy log</button>
+  <button id="open" type="button" title="Open the whole log as a Markdown file">Open log</button>
+  <button id="clear" type="button" title="Forget everything recorded so far">Clear</button>
+</div>
+<details id="state" open hidden><summary>Right now</summary><div id="state-body"></div></details>
+<div id="empty">
+  <p><strong>Nothing recorded yet.</strong></p>
+  <p>Press Ctrl+I in an editor. Each request appears here as it happens: what you asked, what the extension decided to send and why, the exact reply from the model, and what was inserted.</p>
+</div>
+<div id="runs"></div>
+
+<script nonce="{{nonce}}">
+(() => {
+  const api = acquireVsCodeApi();
+  const S = { runs: new Map(), evs: new Map(), recording: false, allOpen: true };
+  const $ = (id) => document.getElementById(id);
+
+  // ---- tiny DOM helper: text only ever goes in as textContent ----
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    if (props) for (const [k, v] of Object.entries(props)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'on') for (const [n, f] of Object.entries(v)) el.addEventListener(n, f);
+      else if (k === 'text') el.textContent = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid === undefined || kid === null || kid === false) continue;
+      el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+  const n = (x) => Number(x).toLocaleString();
+  const secs = (ms) => (ms === null || ms === undefined ? '' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s');
+  const copyBtn = (text) => h('button', { class: 'quiet', type: 'button', on: { click: (e) => { api.postMessage({ type: 'copyText', text }); e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200); } } }, 'Copy');
+  const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 90;
+  const keepTail = (fn) => { const stick = nearBottom(); fn(); if (stick) window.scrollTo(0, document.body.scrollHeight); };
+
+  const KIND = { quick: 'Quick command', implement: 'Implement stub', rewrite: 'Rewrite selection' };
+  const STATUS = { running: 'Running', done: 'Inserted', error: 'Failed', cancelled: 'Cancelled', discarded: 'Not inserted' };
+  const runTitle = (m) => (m.mode === 'long' ? 'Rewrite, long code' : KIND[m.kind] || 'Request');
+
+  // ---- runs ----
+  function ensureRun(r) {
+    let o = S.runs.get(r.id);
+    if (!o) {
+      const head = h('button', { class: 'run-head', type: 'button', 'aria-expanded': 'true' });
+      const body = h('div', { class: 'run-body' });
+      const el = h('article', { class: 'run' }, head, body);
+      head.addEventListener('click', () => setOpen(o, el.classList.contains('collapsed')));
+      o = { el, head, body, open: true };
+      S.runs.set(r.id, o);
+      // a new request collapses the earlier ones so the newest is what you see
+      for (const [id, other] of S.runs) if (id !== r.id) setOpen(other, false);
+      $('runs').append(el);
+      $('empty').hidden = true;
+      keepTail(() => {});
+    }
+    paintHead(o, r);
+    return o;
+  }
+  function setOpen(o, open) {
+    o.open = open;
+    o.el.classList.toggle('collapsed', !open);
+    o.head.setAttribute('aria-expanded', String(open));
+  }
+  function paintHead(o, r) {
+    const m = r.meta || {};
+    const pills = [];
+    if (m.model) pills.push(h('span', { class: 'pill' }, (m.tier === 'strong' ? 'strong ' : 'fast ') + m.model));
+    pills.push(h('span', { class: 'pill' }, m.memory ? 'memory on' : 'memory off'));
+    if (m.effort) pills.push(h('span', { class: 'pill' }, 'effort ' + m.effort));
+    if (m.file) pills.push(h('span', { class: 'pill' }, m.file));
+    if (m.selection) pills.push(h('span', { class: 'pill' }, m.selection));
+    o.head.replaceChildren(
+      h('span', { class: 'run-title' }, '#' + r.n + '  ' + runTitle(m)),
+      h('span', { class: 'run-time' }, r.ms !== null && r.ms !== undefined ? secs(r.ms) : ''),
+      h('span', { class: 'run-meta' }, h('span', { class: 'status ' + r.status }, STATUS[r.status] || r.status), pills)
+    );
+  }
+
+  // ---- events ----
+  function addEv(runId, ev) {
+    const o = S.runs.get(runId);
+    if (!o) return;
+    const known = S.evs.get(ev.id);
+    if (known) {
+      if (known.update) keepTail(() => known.update(ev));
+      return;
+    }
+    const made = RENDER[ev.type] ? RENDER[ev.type](ev, runId) : null;
+    if (!made) return;
+    S.evs.set(ev.id, made);
+    keepTail(() => o.body.append(made.el));
+  }
+  const when = (ev) => h('span', { class: 't' }, secs(ev.ms));
+
+  const RENDER = {
+    you(ev) {
+      return { el: h('div', { class: 'row you' },
+        h('div', { class: 'label' }, 'You', when(ev)),
+        h('div', { class: 'bubble' }, ev.text, ev.detail && h('div', { class: 'sub' }, ev.detail))) };
+    },
+
+    note(ev) {
+      const kind = { decision: 'Decision', warn: 'Heads up', error: 'Problem' }[ev.level];
+      return { el: h('div', { class: 'note ' + ev.level },
+        kind && h('div', { class: 'note-kind' }, kind),
+        h('div', { class: 'note-title' }, ev.title),
+        ev.detail && h('div', { class: 'note-detail' }, ev.detail),
+        ev.rows && h('pre', null, ev.rows)) };
+    },
+
+    request(ev, runId) {
+      const s = ev.stack;
+      const parts = [
+        ['system prompt', s.system, 'var(--c-system)', ''],
+        ['examples', s.examples, 'var(--c-examples)', s.examples.msgs + ' msgs'],
+        ['history', s.history, 'var(--c-history)', s.history.msgs + ' msgs'],
+        ['this request', s.user, 'var(--c-new)', n(s.user.chars) + ' chars']
+      ];
+      const bar = h('div', { class: 'stack', role: 'img', 'aria-label': 'Share of the prompt by part' });
+      for (const [name, seg, color] of parts) {
+        if (!seg.tokens) continue;
+        const i = h('i', { title: name + ': about ' + n(seg.tokens) + ' tokens' });
+        i.style.flexGrow = String(seg.tokens);
+        i.style.background = color;
+        bar.append(i);
+      }
+      const legend = h('div', { class: 'legend' }, parts.map(([name, seg, color, extra]) => {
+        const sw = h('i', { class: 'sw' });
+        sw.style.background = color;
+        return h('span', null, sw, name, h('em', null, n(seg.tokens)), extra && h('span', { class: 'muted' }, extra));
+      }));
+      const ctxBox = h('div', { class: 'ctx' });
+      const btn = h('button', { class: 'quiet', type: 'button', on: { click: () => { btn.textContent = 'Loading…'; api.postMessage({ type: 'ctx', run: runId, ev: ev.id }); } } }, 'Show everything the model received');
+      const made = { el: null, ctxBox, btn };
+      made.el = h('div', { class: 'row out' },
+        h('div', { class: 'label' }, 'Sent to model, call ' + ev.round, when(ev)),
+        h('div', { class: 'bubble' },
+          h('div', null, 'About ', h('b', null, n(ev.total)), ' tokens', ev.model && h('span', { class: 'muted' }, ' to ' + ev.model)),
+          bar, legend,
+          h('details', null, h('summary', null, 'This request'), h('pre', null, ev.user), copyBtn(ev.user)),
+          ev.hasCtx ? h('div', null, btn) : null, ctxBox));
+      return made;
+    },
+
+    reply(ev) {
+      const wait = h('div', { class: 'waiting' }, 'Waiting for the model…');
+      const reasoning = h('details', null, h('summary'), h('pre'));
+      const text = h('pre');
+      const cleaned = h('details', null, h('summary', null, 'After cleanup (what the extension used)'), h('pre'));
+      const chips = h('div', { class: 'chips' });
+      const err = h('div', { class: 'err' });
+      const dot = h('span', { class: 'dot live' });
+      const lab = h('div', { class: 'label' }, dot, h('span', { class: 'who' }, 'Model'), h('span', { class: 't' }));
+      const el = h('div', { class: 'row in' }, lab, h('div', { class: 'bubble' }, wait, reasoning, text, cleaned, err, chips));
+      const update = (e) => {
+        lab.querySelector('.t').textContent = e.ms !== undefined && !e.live ? secs(e.ms) : '';
+        dot.hidden = !e.live;
+        wait.hidden = !!(e.text || e.reasoning || !e.live);
+        reasoning.hidden = !e.reasoning;
+        reasoning.querySelector('summary').textContent = 'Reasoning, ' + n(e.reasoning.length) + ' characters';
+        const rp = reasoning.querySelector('pre');
+        const rStick = rp.scrollTop + rp.clientHeight >= rp.scrollHeight - 20;
+        rp.textContent = e.reasoning;
+        if (rStick) rp.scrollTop = rp.scrollHeight;
+        text.hidden = !e.text;
+        const tStick = text.scrollTop + text.clientHeight >= text.scrollHeight - 20;
+        text.textContent = e.text;
+        if (tStick) text.scrollTop = text.scrollHeight;
+        cleaned.hidden = e.cleaned === undefined;
+        if (e.cleaned !== undefined) cleaned.querySelector('pre').textContent = e.cleaned;
+        err.textContent = e.error ? 'Failed: ' + e.error : '';
+        chips.replaceChildren();
+        const u = e.usage;
+        if (u) {
+          chips.append(h('span', null, 'prompt ', h('b', null, n(u.prompt))));
+          if (u.completion !== undefined && u.completion !== null) chips.append(h('span', null, 'reply ', h('b', null, n(u.completion))));
+          if (u.cached !== undefined && u.cached !== null && u.prompt > 0) chips.append(h('span', null, 'cached ', h('b', null, Math.round((u.cached / u.prompt) * 100) + '%')));
+        } else if (!e.live && !e.error) chips.append(h('span', null, 'server reported no token usage'));
+        if (e.ttft !== undefined) chips.append(h('span', null, 'first token ', h('b', null, secs(e.ttft))));
+        if (e.text && !e.live) chips.append(copyBtn(e.text));
+      };
+      update(ev);
+      return { el, update };
+    },
+
+    patch(ev) {
+      const rows = (ev.hunks || []).map((x) => h('div', { class: 'hunk' },
+        h('span', { class: 'tag' }, x.type),
+        h('span', { class: 'what' }, x.range,
+          h('span', { class: 'delta' }, x.del ? h('span', { class: 'del' }, '−' + x.del + ' ') : null, x.add ? h('span', { class: 'add' }, '+' + x.add) : null)),
+        x.anchor ? h('span', { class: 'anchor' }, x.anchor) : null));
+      return { el: h('div', { class: 'row in' },
+        h('div', { class: 'label' }, 'Edits from call ' + ev.round + (ev.ok ? ', applied' : ', rejected'), when(ev)),
+        h('div', { class: 'bubble' }, rows,
+          (ev.errors || []).map((x) => h('pre', { class: 'err' }, x)),
+          ev.summary && h('div', { class: 'sub' }, ev.summary))) };
+    },
+
+    view(ev) {
+      return { el: h('div', { class: 'note info' }, h('div', { class: 'note-title' }, ev.title), ev.detail && h('div', { class: 'note-detail' }, ev.detail)) };
+    },
+
+    result(ev) {
+      return { el: h('div', { class: 'result ' + ev.status },
+        h('div', { class: 'head' }, ev.text || STATUS[ev.status]),
+        ev.detail && h('div', { class: 'muted' }, ev.detail),
+        ev.code ? h('details', null, h('summary', null, 'The text that went into the editor'), h('pre', null, ev.code), copyBtn(ev.code)) : null) };
+    }
+  };
+
+  // ---- state panel ----
+  function paintState(st) {
+    const box = $('state-body');
+    $('state').hidden = !st;
+    if (!st) return;
+    const grid = h('div', { class: 'grid' });
+    const row = (k, v) => grid.append(h('div', null, k), h('div', null, v));
+    row('Memory', st.memory ? 'on, ' + st.exchanges + ' exchange' + (st.exchanges === 1 ? '' : 's') + ' remembered' : 'off: every request stands alone');
+    if (st.memory) {
+      const used = h('i'); used.style.width = Math.min(100, st.pct) + '%';
+      if (st.pct >= 70) used.className = 'hot';
+      const tick = h('b'); tick.style.left = '80%';
+      row('Context', h('div', null, (st.real ? '' : '~') + n(Math.round(st.used)) + ' of ' + n(st.limit) + ' tokens (' + st.pct + '%)',
+        h('div', { class: 'fill', title: 'The line marks 80%: past it, the middle of the conversation is dropped' }, used, tick)));
+    }
+    row('Models', 'fast ' + (st.fast || 'not set') + ', strong ' + (st.strong || 'not set'));
+    row('Long code', st.longLines > 0 ? 'anchored-part mode above ' + st.longLines + ' lines' : 'off');
+    if (st.memory) {
+      row('Snapshots', st.snapshots.length
+        ? h('div', null, st.snapshots.map((s) => h('div', { class: 'snap' + (s.inContext ? '' : ' gone') },
+            h('span', null, '#' + s.id), h('span', null, (s.lang ? s.lang + ', ' : '') + s.lines + ' lines' + (s.parts ? ', ' + s.parts + ' parts' : '')), h('span', { class: 'muted' }, s.inContext ? 'in context' : 'trimmed away, will be resent'))))
+        : h('span', { class: 'muted' }, 'none yet'));
+    }
+    box.replaceChildren(grid);
+  }
+
+  function paintRecording(on) {
+    S.recording = on;
+    $('rec').classList.toggle('on', on);
+    $('rec-text').textContent = on ? 'Recording' : 'Paused';
+    $('rec').title = on ? 'Recording. Click to pause.' : 'Paused. Click to record.';
+  }
+
+  function reset() {
+    S.runs.clear();
+    S.evs.clear();
+    $('runs').replaceChildren();
+    $('empty').hidden = false;
+  }
+
+  // ---- messages from the extension ----
+  window.addEventListener('message', (e) => {
+    const m = e.data || {};
+    if (m.t === 'init') {
+      reset();
+      paintRecording(!!m.recording);
+      paintState(m.state);
+      for (const r of m.runs) { ensureRun(r); for (const ev of r.events) addEv(r.id, ev); }
+      const last = m.runs[m.runs.length - 1];
+      for (const [id, o] of S.runs) setOpen(o, !!last && id === last.id);
+    } else if (m.t === 'run') ensureRun(m.run);
+    else if (m.t === 'ev') addEv(m.run, m.ev);
+    else if (m.t === 'state') paintState(m.state);
+    else if (m.t === 'recording') paintRecording(m.on);
+    else if (m.t === 'cleared') reset();
+    else if (m.t === 'ctx') {
+      const made = S.evs.get(m.ev);
+      if (!made || !made.ctxBox) return;
+      made.btn.hidden = !!m.messages;
+      if (!m.messages) { made.btn.textContent = 'No longer available'; return; }
+      made.ctxBox.replaceChildren(...m.messages.map((x) => h('details', null,
+        h('summary', null, h('span', { class: 'who' }, x.role), '  ' + x.part + ', ' + n(x.text.length) + ' chars'),
+        h('pre', null, x.text))));
+    }
+  });
+
+  $('rec').addEventListener('click', () => api.postMessage({ type: 'toggle' }));
+  $('clear').addEventListener('click', () => api.postMessage({ type: 'clear' }));
+  $('copy').addEventListener('click', () => api.postMessage({ type: 'copy' }));
+  $('open').addEventListener('click', () => api.postMessage({ type: 'open' }));
+  $('fold').addEventListener('click', () => {
+    S.allOpen = !S.allOpen;
+    for (const o of S.runs.values()) setOpen(o, S.allOpen);
+    $('fold').textContent = S.allOpen ? 'Collapse all' : 'Expand all';
+  });
+  api.postMessage({ type: 'ready' });
+})();
+</script>
+</body>
+</html>
