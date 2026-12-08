@@ -2,7 +2,7 @@
   "name": "vibetocode",
   "displayName": "VibeToCode",
   "description": "Vibe → code, or code + vibe → code, in one keypress. Ctrl+I uses a fast model, Ctrl+Shift+I a strong one. Works with any OpenAI-style endpoint, including local models and reasoning models (the thinking streams in the status bar). Vibe coded and human reviewed.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "ash-tinkers",
   "license": "MIT",
   "repository": {
@@ -33,7 +33,7 @@
   ],
   "main": "./extension.js",
   "scripts": {
-    "test": "node --test test/lib.test.js && node test/e2e.js"
+    "test": "node --test test/lib.test.js test/observer.test.js && node test/e2e.js"
   },
   "capabilities": {
     "untrustedWorkspaces": {
@@ -77,6 +77,18 @@
       {
         "command": "vibetocode.memoryMenu",
         "title": "VibeToCode: Memory Menu"
+      },
+      {
+        "command": "vibetocode.openObserver",
+        "title": "VibeToCode: Open Agent Observer"
+      },
+      {
+        "command": "vibetocode.closeObserver",
+        "title": "VibeToCode: Close Agent Observer"
+      },
+      {
+        "command": "vibetocode.clearObserver",
+        "title": "VibeToCode: Clear Agent Observer"
       }
     ],
     "keybindings": [
@@ -93,6 +105,25 @@
         "when": "editorTextFocus"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vibetocode-observer",
+          "title": "VibeToCode",
+          "icon": "media/observer.svg"
+        }
+      ]
+    },
+    "views": {
+      "vibetocode-observer": [
+        {
+          "id": "vibetocode.observer",
+          "name": "Agent Observer",
+          "type": "webview",
+          "when": "vibetocode.observerOn"
+        }
+      ]
+    },
     "configuration": {
       "title": "VibeToCode",
       "properties": {
@@ -195,6 +226,20 @@
           "scope": "application",
           "default": true,
           "description": "While conversation memory is on, show how full the context is in the status bar (bottom right), plus the share of the last request served from the provider's cache when the server reports it."
+        },
+        "vibetocode.longCodeLines": {
+          "type": "number",
+          "scope": "application",
+          "default": 100,
+          "minimum": 0,
+          "markdownDescription": "Long-code mode. When you select **more than this many lines** and give an instruction, the code is worked on in parts that start with `@part` anchor comments (added by the model first if they are missing). The model replies with only the parts that change, and the extension applies them itself. This saves a lot of reply tokens. With conversation memory on, asking again about the same code sends only your instruction and the list of parts. A part may be at most 60% of this many lines. `0` turns long-code mode off."
+        },
+        "vibetocode.observerMaxRuns": {
+          "type": "number",
+          "scope": "application",
+          "default": 40,
+          "minimum": 1,
+          "markdownDescription": "How many requests the **Agent Observer** keeps. Older ones are dropped. It records only while it is open (**VibeToCode: Open Agent Observer**), in memory, and forgets everything when the window reloads."
         }
       }
     }

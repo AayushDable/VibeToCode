@@ -1,5 +1,23 @@
 const vscode = require('vscode');
 const {
+  stripBlankEdges,
+  stripThink,
+  countLines,
+  parsePatch,
+  resolveHunks,
+  applyHunks,
+  findParts,
+  anchorReport,
+  dedupeAnchors,
+  partIndex,
+  partLimit,
+  annotateUser,
+  partUser,
+  viewParts,
+  parsePartPatch,
+  resolvePartHunks,
+  applyPartOps,
+  resolveAnnotations,
   clean,
   checkEndpoint,
   extractText,
@@ -15,11 +33,18 @@ const {
   middleOut,
   fitIndent
 } = require('./lib');
+const { createObserver, NULL_REC, diffStat, describeDiff, hostOf } = require('./observer');
+const { createObserverView, VIEW_ID } = require('./observer-view');
 
 const SECRET_KEY = 'vibetocode.apiKey';
 
 let lastQuery = '';
 let lastInstruction = '';
+
+// Agent Observer: records what each request does so the sidebar can show it. Nothing is
+// recorded until the observer is opened (VibeToCode: Open Agent Observer).
+const obs = createObserver();
+let obsView = null;
 
 const QUICK_SHOTS = [
   { role: 'user', content: 'json string to object' },
@@ -104,6 +129,17 @@ function tierConfig(c, tier) {
   };
 }
 
+// Long-code snapshots (memory mode). One per long piece of code the model has been shown:
+//   lines   current text, as a list of lines (the model's part edits are applied to it)
+//   chain   the messages in `history` that give the model this snapshot: the full code it was
+//           shown and every later exchange about it. If any of them has been trimmed away the model
+//           can no longer reconstruct the snapshot, so it is sent again in full.
+let snapshots = [];
+let snapSeq = 0;
+const MAX_SNAPSHOTS = 4;
+const MAX_ROUNDS = 4; // model calls per request (view requests and corrections included)
+const snapInContext = (sn) => sn.chain.length > 0 && sn.chain.every((m) => history.includes(m));
+
 let memItem = null;
 
 function getMemItem() {
@@ -159,6 +195,36 @@ function updateMemoryStatus() {
   item.show();
 }
 
+// What the observer's "Right now" panel shows: memory, how full the context is, snapshots.
+function observerState() {
+  const c = vscode.workspace.getConfiguration('vibetocode');
+  const mem = c.get('conversationMemory') === true;
+  const limit = Number(c.get('memoryContextTokens')) || 32000;
+  const fast = tierConfig(c, 'fast');
+  let used = 0;
+  let real = false;
+  if (mem) {
+    if (lastUsage && history.length) {
+      used = lastUsage.prompt + estimateTokens([{ content: history[history.length - 1].content }]) * calibFor(lastUsage.model);
+      real = true;
+    } else {
+      used = estimateTokens([{ content: memorySystem(c) }, ...MEMORY_SHOTS, ...history]) * calibFor(fast.model);
+    }
+  }
+  return {
+    memory: mem,
+    exchanges: Math.floor(history.length / 2),
+    used,
+    limit,
+    pct: Math.round((used / limit) * 100),
+    real,
+    snapshots: snapshots.map((s) => ({ id: s.id, lang: s.lang || '', lines: s.lines.length, parts: findParts(s.lines).length, inContext: snapInContext(s) })),
+    longLines: Number(c.get('longCodeLines')) || 0,
+    fast: fast.model,
+    strong: tierConfig(c, 'strong').model
+  };
+}
+
 function pairsOf(a) {
   const r = [];
   for (let i = 0; i + 1 < a.length; i += 2) r.push([a[i].content, a[i + 1].content]);
@@ -186,6 +252,79 @@ const MEMORY_SHOTS = (() => {
   return out;
 })();
 
+// ---- long-code mode: protocol text and examples ----
+const PART_PROMPT =
+  'Edit (long code): the message holds the code split into parts. A part starts with an anchor comment ' +
+  'such as "# @part load-file: reads a file" (in the comment style of the language) and runs until the next anchor. ' +
+  'Do NOT rewrite the code. Reply with ONLY hunks, each starting with a header line:\n' +
+  '@@ replace ID .. NEXT\n' +
+  '@@ insert after ID .. NEXT\n' +
+  '@@ delete ID .. NEXT\n' +
+  'ID is the id of a part and NEXT the id of the part that follows it (END for the last part): it is checked, ' +
+  'so a wrong id is caught. After a header come the new lines (none for delete). replace swaps the whole part, so ' +
+  'give all of its lines, starting with its own @part comment. insert adds new parts after part ID ("insert before ID" ' +
+  'puts them before it); every new part starts with its own @part comment with a new unique id. Keep parts at about ' +
+  '15 to 40 lines: split a part that grows. Write new lines in the same indentation style. Change as little as ' +
+  'possible: keep every other part, do everything the original did, and if you add a helper also add the line that ' +
+  'calls it. Never change a part twice in one reply. No explanation, no markdown, no blank line between hunks.\n' +
+  'To read parts first, reply with only "@@ view ID" (several ids allowed, or "@@ view" for all of the code); ' +
+  'the current text comes back and then you reply with hunks.';
+const PART_MEMORY_NOTE =
+  ' If an Edit message says the snapshot is unchanged, it is the snapshot as you last left it: your earlier ' +
+  'hunks are applied, and the list of parts shows how it looks now. Use "@@ view ID" for the text of a part you need.';
+const ANNOTATE_PROMPT =
+  'Annotate (long code): the message holds code without (enough) anchor comments, as a numbered listing, one ' +
+  'line per "N| text". Add anchor comments that split it into parts of about 15 to 40 lines, so that single parts ' +
+  'can be found and edited later. An anchor is a comment line "@part ID: what the part does" in the comment style ' +
+  'of the language (for example "# @part load-file: reads a file"). Start a part at a function, class or section ' +
+  'boundary, never inside a statement; put the anchor on its own line above the part (above its decorators and ' +
+  'its own comment) and start the code with one. IDs are short, lowercase, letters, digits and hyphens, and unique. ' +
+  'Reply with ONLY hunks:\n' +
+  '@@ insert N | text of line N\n' +
+  '# @part id: description\n' +
+  'which adds the comment line(s) after line N (0 = at the top). After "| " copy line N exactly as listed, without ' +
+  'its number: it is checked. Line numbers refer to the listing. Do not change, move or delete any code, and keep ' +
+  '@part comments that already exist. If the message says what is missing, fix exactly that, and give all hunks for ' +
+  'the code again. No explanation, no markdown.';
+
+// Worked turns, built with the same functions the real requests use (and checked while building).
+const LONG_DEMO = (() => {
+  const raw = [
+    'import os', '', 'def load(path):', '    f = open(path)', '    data = f.read()', '    return data',
+    '', 'def main():', '    print(load("a.txt"))'
+  ];
+  const ra = '@@ insert 0\n# @part imports: standard imports\n@@ insert 2\n# @part load-file: reads a file\n@@ insert 7\n# @part main: entry point';
+  const ann = resolveAnnotations(raw, parsePatch(ra).hunks);
+  if (!ann.ops) throw new Error('annotate demo: ' + ann.errors.join('; '));
+  const lines = applyHunks(raw, raw.map(() => 0), ann.ops).lines;
+  const ua = annotateUser('python', { id: 'demo', lines: raw, problems: anchorReport(raw).problems });
+  const edit = (code, hunks) => {
+    const r = resolvePartHunks(code, parsePartPatch(hunks).hunks);
+    if (!r.ops) throw new Error('edit demo: ' + r.errors.join('; '));
+    return applyPartOps(code, r.ops);
+  };
+  const r1 =
+    '@@ replace load-file .. main\n# @part load-file: reads a file\ndef load(path):\n    with open(path) as f:\n        data = f.read()\n    return data\n' +
+    '@@ replace main .. END\n# @part main: entry point\ndef main():\n    print(load("a.txt"))\n    print("done")';
+  const u1 = partUser('python', 'close the file properly and print done at the end', { id: 'demo', lines });
+  const after = edit(lines, r1);
+  const u2 = partUser('python', 'add a helper that counts the lines of a file and use it in main', { id: 'demo', now: after });
+  const r2 =
+    '@@ insert after load-file .. main\n# @part count-lines: counts the lines of a file\ndef count_lines(path):\n    return len(load(path).splitlines())\n' +
+    '@@ replace main .. END\n# @part main: entry point\ndef main():\n    print(count_lines("a.txt"))\n    print("done")';
+  edit(after, r2);
+  return {
+    annotate: [{ role: 'user', content: ua }, { role: 'assistant', content: ra }],
+    edit: [
+      { role: 'user', content: u1 }, { role: 'assistant', content: r1 },
+      { role: 'user', content: u2 }, { role: 'assistant', content: r2 }
+    ]
+  };
+})();
+const ANNOTATE_SHOTS = LONG_DEMO.annotate;
+const PART_SHOTS = LONG_DEMO.edit.slice(0, 2); // without memory only the first edit turn makes sense
+MEMORY_SHOTS.push(...LONG_DEMO.annotate, ...LONG_DEMO.edit);
+
 // One system prompt for all three kinds of request (it must not change between requests).
 function memorySystem(c) {
   return (
@@ -195,11 +334,37 @@ function memorySystem(c) {
     '- Command: ' + c.get('systemPrompt') + '\n' +
     '- Implement: ' + c.get('implementPrompt') + '\n' +
     '- Rewrite: ' + c.get('rewritePrompt') + '\n' +
+    '- ' + PART_PROMPT + PART_MEMORY_NOTE + '\n' +
+    '- ' + ANNOTATE_PROMPT + '\n' +
     'If a Rewrite message says its code is "(unchanged from your previous reply)", the code is ' +
     'exactly what you replied last. The language is given in parentheses. Reply with only the ' +
     'resulting code, no explanation, no markdown.'
   );
 }
+
+// Drop exchanges from the middle of the history when the next request would not fit.
+function trimHistory(system, user, limit, rec = NULL_REC) {
+  const fixed = estimateTokens([{ content: system }, ...MEMORY_SHOTS, { content: user }]);
+  const before = history.length;
+  history = middleOut(history, { limit, fixedTokens: fixed });
+  if (history.length < before) {
+    const dropped = (before - history.length) / 2;
+    rec.note(
+      'warn',
+      'Context was full: dropped ' + dropped + ' exchange' + (dropped === 1 ? '' : 's') + ' from the middle of the conversation',
+      'The next request would have gone past 80% of the context size (' + Math.round(limit) + ' tokens). The first exchange and the newest ones are kept. A long-code snapshot whose code was dropped will be sent again in full.'
+    );
+  }
+  if (history.length < before && vscode.window.setStatusBarMessage) {
+    const n = (before - history.length) / 2;
+    vscode.window.setStatusBarMessage(
+      'VibeToCode: context full, dropped ' + n + ' exchange' + (n === 1 ? '' : 's') + ' from the middle of the conversation',
+      6000
+    );
+  }
+}
+
+const KIND_TITLE = { quick: 'Quick command', implement: 'Implement stub', rewrite: 'Rewrite selection' };
 
 // Build and send one request, either independent (memory off: exactly the old behavior)
 // or as the next turn of the conversation. kind: 'quick' | 'implement' | 'rewrite'.
@@ -207,7 +372,35 @@ async function converse(ctx, kind, lang, p, hooks, tier = 'fast') {
   const c = vscode.workspace.getConfiguration('vibetocode');
   const tc = tierConfig(c, tier);
   hooks = { ...hooks, model: tc.model, effort: tc.effort, effortSetting: tc.effortSetting };
+  const rec = hooks.rec || NULL_REC;
+  const longMin = Number(c.get('longCodeLines'));
+  rec.meta({
+    kind,
+    tier,
+    title: KIND_TITLE[kind],
+    model: tc.model,
+    effort: String(tc.effort || '').trim(),
+    memory: c.get('conversationMemory') === true,
+    endpoint: hostOf(c.get('apiBase'))
+  });
+  if (kind === 'rewrite') {
+    const nLines = countLines(p.code);
+    if (longMin > 0 && nLines > longMin) {
+      rec.meta({ mode: 'long', title: 'Rewrite, long code' });
+      rec.note(
+        'decision',
+        'Selection is ' + nLines + ' lines, over the long-code limit of ' + longMin + ': using anchored-part mode',
+        'The code is split into parts by @part comments (added first if they are missing). The model names the parts it changes and sends only their new lines. The extension applies them and builds the full result itself.'
+      );
+      return converseLong(ctx, c, tc, lang, p, hooks);
+    }
+    rec.note(
+      'info',
+      'Selection is ' + nLines + ' lines' + (longMin > 0 ? ', within the long-code limit of ' + longMin : '; long-code mode is off') + ': the model rewrites the whole selection'
+    );
+  }
   if (!c.get('conversationMemory')) {
+    rec.note('info', 'Conversation memory is off: this request stands alone, nothing from earlier requests is sent');
     const L = lang ? ' Language: ' + lang + '.' : '';
     if (kind === 'quick') return llm(ctx, c.get('systemPrompt') + L, p.text, QUICK_SHOTS, hooks);
     if (kind === 'implement') return llm(ctx, c.get('implementPrompt') + L, p.code, SHOTS, hooks);
@@ -226,25 +419,39 @@ async function converse(ctx, kind, lang, p, hooks, tier = 'fast') {
   const last = history.length ? history[history.length - 1].content : null;
   const unchanged = kind === 'rewrite' && last !== null && sameCode(p.code, last);
   const user = memoryUser(kind, lang, p, unchanged);
+  if (rec.on) {
+    rec.note('info', 'Conversation memory is on: ' + history.length + ' earlier message' + (history.length === 1 ? '' : 's') + ' go along as history');
+    if (kind === 'rewrite') {
+      if (unchanged) {
+        rec.note(
+          'decision',
+          'Your selection is the model\'s last reply, so the code is not sent again',
+          'The message says "(unchanged from your previous reply)" instead, about ' + p.code.length + ' characters saved.'
+        );
+      } else if (last === null) {
+        rec.note('info', 'Sending the code in full', 'There is no earlier reply in memory to compare with.');
+      } else if (/^\s*@@/.test(last)) {
+        rec.note('info', 'Sending the code in full', 'The last reply was a set of part edits, not code, so there is nothing to compare the selection with.');
+      } else {
+        const a = last.split('\n');
+        const b = p.code.split('\n');
+        rec.note('decision', 'Sending the code in full', 'The selection differs from the model\'s last reply: ' + describeDiff(diffStat(a, b), a.length, b.length) + '.');
+      }
+    }
+  }
 
   // Estimates are scaled by what the server's own token counts told us (calib), so the
   // 80% rule follows the real tokenizer once a request has reported usage.
   const limit = Math.floor((Number(c.get('memoryContextTokens')) || 32000) * 0.8) / calibFor(tc.model);
-  const fixed = estimateTokens([{ content: system }, ...MEMORY_SHOTS, { content: user }]);
-  const before = history.length;
-  history = middleOut(history, { limit, fixedTokens: fixed });
-  if (history.length < before && vscode.window.setStatusBarMessage) {
-    const n = (before - history.length) / 2;
-    vscode.window.setStatusBarMessage(
-      'VibeToCode: context full, dropped ' + n + ' exchange' + (n === 1 ? '' : 's') + ' from the middle of the conversation',
-      6000
-    );
-  }
+  trimHistory(system, user, limit, rec);
 
   let usage = null;
   const sentEstimate = estimateTokens([{ content: system }, ...MEMORY_SHOTS, ...history, { content: user }]);
   const out = await llm(ctx, system, user, MEMORY_SHOTS, { ...hooks, onUsage: (u) => (usage = u) }, history);
-  if (out) history.push({ role: 'user', content: user }, { role: 'assistant', content: out });
+  if (out) {
+    history.push({ role: 'user', content: user }, { role: 'assistant', content: out });
+    rec.note('info', 'Saved to memory: this request and the reply (history is now ' + history.length + ' messages)');
+  }
   if (usage && usage.prompt > 0) {
     calibs.set(tc.model, Math.min(2.5, Math.max(0.4, usage.prompt / sentEstimate)));
     lastUsage = { ...usage, model: tc.model };
@@ -253,6 +460,295 @@ async function converse(ctx, kind, lang, p, hooks, tier = 'fast') {
   }
   updateMemoryStatus();
   return out;
+}
+
+// Long code (more than vibetocode.longCodeLines lines) with an instruction. The code is worked on in
+// parts that start with "@part" anchor comments. Code without them is annotated first (the model only
+// adds comments, the extension checks them). Then the model gets the code once and answers with the
+// parts it changes; we apply that and hand back the whole result. With memory on, the snapshot stays
+// in the conversation: asking again about the same code sends only the instruction and the list of
+// parts.
+async function converseLong(ctx, c, tc, lang, p, hooks) {
+  const rec = hooks.rec || NULL_REC;
+  const mem = c.get('conversationMemory') === true;
+  const code = stripBlankEdges(p.code);
+  const system = mem ? memorySystem(c) : PART_PROMPT;
+  const shots = mem ? MEMORY_SHOTS : PART_SHOTS;
+  const limit = Math.floor((Number(c.get('memoryContextTokens')) || 32000) * 0.8) / calibFor(tc.model);
+  const maxPart = partLimit(c.get('longCodeLines'));
+
+  let snap = null;
+  let user = '';
+  let why = ''; // for the observer: why the code is being sent in full
+  if (!mem) {
+    rec.note('info', 'Conversation memory is off: the code is sent every time', 'Long-code mode still saves reply tokens, because the model answers with the changed parts only.');
+  } else {
+    const gone = snapshots.filter((s) => !snapInContext(s));
+    if (gone.length) {
+      rec.note(
+        'warn',
+        'Forgot snapshot' + (gone.length === 1 ? ' #' : 's #') + gone.map((s) => s.id).join(', #'),
+        'Its code or a later exchange about it was trimmed out of the conversation, so the model can no longer rebuild it.'
+      );
+    }
+    const goneHit = gone.find((s) => sameCode(s.lines.join('\n'), code));
+    snapshots = snapshots.filter(snapInContext);
+    const hit = snapshots.find((s) => sameCode(s.lines.join('\n'), code));
+    if (hit) {
+      const u = partUser(lang, p.instr, { id: hit.id, now: hit.lines });
+      trimHistory(system, u, limit, rec); // may push the snapshot out of the conversation
+      if (snapInContext(hit)) {
+        snap = hit;
+        user = u;
+        if (rec.on) {
+          const fullLen = partUser(lang, p.instr, { id: hit.id, lines: hit.lines }).length;
+          rec.note(
+            'decision',
+            'Snapshot #' + hit.id + ' matches your selection and is still in the conversation: sending only your instruction',
+            u.length + ' characters instead of about ' + fullLen + ' for the full code. The message carries the current list of parts, so the model knows what the code looks like now.',
+            'Parts now:\n' + partIndex(hit.lines)
+          );
+        }
+      } else {
+        why = 'Snapshot #' + hit.id + ' matched, but making room for this request trimmed it out of the conversation.';
+      }
+    } else if (goneHit) {
+      why = 'Snapshot #' + goneHit.id + ' matches this code, but it was trimmed out of the conversation, so the model no longer has it.';
+    } else if (!snapshots.length) {
+      why = gone.length ? 'The snapshots stored earlier were trimmed out of the conversation.' : 'No snapshot is stored yet, so the model has not seen this code.';
+    } else if (rec.on) {
+      // Closest stored snapshot, to say what changed since (an undo, a manual edit, other code).
+      const mine = code.split(/\r?\n/);
+      let best = null;
+      for (const sn of snapshots) {
+        const d = diffStat(sn.lines, mine);
+        const size = Math.max(d.oldChanged, d.newChanged);
+        if (!best || size < best.size) best = { sn, d, size };
+      }
+      why =
+        'The selection matches none of the ' + snapshots.length + ' stored snapshot' + (snapshots.length === 1 ? '' : 's') + '. Closest is #' + best.sn.id + ': ' +
+        describeDiff(best.d, best.sn.lines.length, mine.length) +
+        (best.size < mine.length / 2 ? ' (an undo or a manual edit)' : ' (different code)') + '.';
+    }
+  }
+  const fresh = !snap;
+  if (fresh) {
+    const id = ++snapSeq;
+    let lines = code.split(/\r?\n/);
+    const dd = dedupeAnchors(lines);
+    if (dd.renamed.length) {
+      lines = dd.lines;
+      rec.note('info', 'Renamed repeated @part ids: ' + dd.renamed.map((x) => x.from + ' to ' + x.to).join(', '), 'Every part needs its own id, because the model addresses parts by id.');
+    }
+    const report = anchorReport(lines, maxPart);
+    if (report.ok) {
+      rec.note('info', 'The code already has ' + report.parts.length + ' parts with @part anchors: no annotating needed');
+    } else {
+      rec.note(
+        'decision',
+        'The code needs @part anchors first: ' + report.problems.join('; '),
+        'The model is asked to add comments only. The extension checks that nothing but @part comments were added, then continues with the anchored code.'
+      );
+      if (mem) trimHistory(system, annotateUser(lang, { id, lines, problems: report.problems }), limit, rec);
+      const ann = await annotatePass(ctx, { system: mem ? system : ANNOTATE_PROMPT, shots: mem ? shots : ANNOTATE_SHOTS, past: mem ? history : [], lang, id, lines, report, maxPart, hooks });
+      rec.note(
+        'info',
+        'Added @part comments: ' + lines.length + ' to ' + ann.lines.length + ' lines, ' + findParts(ann.lines).length + ' parts',
+        ann.renamed.length ? 'Repeated ids were renamed: ' + ann.renamed.map((x) => x.from + ' to ' + x.to).join(', ') + '.' : 'This exchange is not kept in the conversation; the anchored code below is what the model works on.',
+        'Parts now:\n' + partIndex(ann.lines)
+      );
+      lines = ann.lines;
+    }
+    snap = { id, lang, lines, chain: [] };
+    user = partUser(lang, p.instr, { id, lines });
+    if (mem) trimHistory(system, user, limit, rec);
+    rec.note('decision', 'Sending the code in full as snapshot #' + id + ' (' + lines.length + ' lines, ' + findParts(lines).length + ' parts, ' + user.length + ' characters)', mem ? why : '');
+  }
+  rec.meta({ snapshot: snap.id });
+
+  const res = await patchLoop(ctx, { system, shots, past: mem ? history : [], user, snap, fresh, hooks });
+  if (res.renamed.length) {
+    rec.note('info', 'Renamed repeated @part ids: ' + res.renamed.map((x) => x.from + ' to ' + x.to).join(', '), 'Every part needs its own id, because the model addresses parts by id.');
+  }
+  if (mem) {
+    history.push(...res.keep);
+    snap.lines = res.lines;
+    // the chain starts at the newest full copy of the code the model was given
+    const from = res.base ? res.keep.indexOf(res.base) : -1;
+    snap.chain = from >= 0 ? res.keep.slice(from) : snap.chain.concat(res.keep);
+    if (fresh) {
+      snapshots.push(snap);
+      if (snapshots.length > MAX_SNAPSHOTS) snapshots.shift();
+    }
+    rec.note(
+      'info',
+      'Snapshot #' + snap.id + ' is now ' + res.lines.length + ' lines, and it stays in the conversation',
+      'If you ask about this result again, only your instruction and this list of parts are sent.',
+      'Parts now:\n' + partIndex(res.lines)
+    );
+    if (res.usage && res.usage.prompt > 0) {
+      calibs.set(tc.model, Math.min(2.5, Math.max(0.4, res.usage.prompt / res.sent)));
+      lastUsage = { ...res.usage, model: tc.model };
+    } else {
+      lastUsage = null;
+    }
+    updateMemoryStatus();
+  }
+  return res.lines.join('\n');
+}
+
+// Ask the model to add @part comments until the code is ready. Hunks are checked (comments only),
+// applied to the original listing and the result is checked again; anything missing goes back to the
+// model with a note of what it is. Nothing is applied or remembered before it works.
+async function annotatePass(ctx, o) {
+  const rec = o.hooks.rec || NULL_REC;
+  const turn = [{ role: 'user', content: annotateUser(o.lang, { id: o.id, lines: o.lines, problems: o.report.problems }) }];
+  let problem = '';
+  for (let round = 1; round <= MAX_ROUNDS; round++) {
+    const last = turn[turn.length - 1];
+    const raw = await llm(
+      ctx, o.system, last.content, o.shots,
+      { ...o.hooks, raw: true },
+      [...o.past, ...turn.slice(0, -1)]
+    );
+    const hunks = parsePatch(raw).hunks;
+    const r = hunks.length ? resolveAnnotations(o.lines, hunks) : { errors: ['the reply had no hunks'] };
+    let feedback;
+    if (r.ops) {
+      const out = dedupeAnchors(applyHunks(o.lines, o.lines.map(() => 0), r.ops).lines);
+      const rep = anchorReport(out.lines, o.maxPart);
+      if (rec.on) {
+        rec.patch({
+          round: rec.round,
+          ok: rep.ok,
+          hunks: r.ops.map((op) => ({ type: op.type, range: 'after line ' + op.a, movedTo: 0, add: op.body.length, del: 0, anchor: '' })),
+          errors: rep.ok ? [] : rep.problems,
+          summary: rep.ok
+            ? 'Annotate: ' + r.ops.length + ' comment hunk' + (r.ops.length === 1 ? '' : 's') + ' applied, ' + o.lines.length + ' to ' + out.lines.length + ' lines, ' + rep.parts.length + ' parts.'
+            : 'Annotate: not applied, the code would still have a problem. ' + (round < MAX_ROUNDS ? 'It goes back to the model.' : 'No tries left.')
+        });
+      }
+      if (rep.ok) return { lines: out.lines, renamed: out.renamed };
+      problem = rep.problems.join('; ');
+      feedback = 'With those hunks the code would still have this problem, so nothing was applied. What is missing: ' + problem + '.\nReply again with all hunks for the listing above (its line numbers have not changed).';
+    } else {
+      problem = r.errors[0];
+      if (rec.on) {
+        rec.patch({
+          round: rec.round,
+          ok: false,
+          hunks: hunks.map((h) => ({ type: h.type, range: 'after line ' + (h.a === null ? '?' : h.a), movedTo: 0, add: h.body.length, del: 0, anchor: '' })),
+          errors: r.errors,
+          summary: 'Annotate: nothing was applied. ' + (round < MAX_ROUNDS ? 'The errors go back to the model.' : 'No tries left.')
+        });
+      }
+      feedback = 'Those hunks were not accepted, so nothing was changed:\n- ' + r.errors.join('\n- ') + '\nReply again with all hunks for the listing above (its line numbers have not changed).';
+    }
+    turn.push({ role: 'assistant', content: raw }, { role: 'user', content: feedback });
+  }
+  throw new Error('The model could not add @part comments to split the code into parts (' + problem + '). Try again, or use the strong model. Nothing was changed.');
+}
+
+// Talk to the model until it has given part hunks that apply cleanly. It may ask to see parts
+// ("@@ view"); hunks that do not fit are sent back to it with the real list of parts. Only the useful
+// part of the exchange is kept for the conversation: the request, any full view it asked for, and
+// the final hunks. Nothing is applied or stored before success.
+async function patchLoop(ctx, o) {
+  const { snap } = o;
+  const rec = o.hooks.rec || NULL_REC;
+  const rangeOf = (h) => (h.pos === 'before' ? 'before ' : '') + h.id + (h.next ? ' .. ' + h.next : '');
+  const turn = [{ role: 'user', content: o.user }];
+  const keep = new Set([turn[0]]);
+  let base = o.fresh ? turn[0] : null;
+  for (let round = 1; round <= MAX_ROUNDS; round++) {
+    let usage = null;
+    const sent = estimateTokens([{ content: o.system }, ...o.shots, ...o.past, ...turn]);
+    const last = turn[turn.length - 1];
+    const raw = await llm(
+      ctx, o.system, last.content, o.shots,
+      { ...o.hooks, raw: true, onUsage: (u) => (usage = u) },
+      [...o.past, ...turn.slice(0, -1)]
+    );
+    const asst = { role: 'assistant', content: raw };
+    const hunks = parsePartPatch(raw).hunks;
+    const views = hunks.filter((h) => h.type === 'view');
+    const edits = hunks.filter((h) => h.type !== 'view');
+
+    let problem;
+    if (views.length) {
+      if (round < MAX_ROUNDS) {
+        const v = viewParts(snap.id, snap.lines, views.flatMap((x) => x.ids));
+        const wanted = views.flatMap((x) => x.ids);
+        rec.view({
+          round: rec.round,
+          title: 'The model asked to see ' + (v.whole ? 'the whole snapshot' : 'part' + (wanted.length === 1 ? ' ' : 's ') + wanted.join(', ')),
+          detail: 'Sent back ' + v.text.length + ' characters of code.' + (v.whole ? ' This full listing stays in the conversation.' : '')
+        });
+        const answer = { role: 'user', content: v.text };
+        turn.push(asst, answer);
+        if (v.whole) {
+          // The model now has the current code in full: keep it, it is the new base.
+          keep.add(asst).add(answer);
+          base = answer;
+        }
+        continue;
+      }
+      problem = 'it was still asking to view parts';
+    } else if (!edits.length) {
+      problem = 'its reply had no hunks';
+      rec.note('warn', 'The reply had no hunks', 'Asking the model again (call ' + round + ' of ' + MAX_ROUNDS + ' at most).');
+      turn.push(asst, { role: 'user', content: 'Your reply had no hunks. Reply with only hunks ("@@ replace ID .. NEXT", "@@ insert after ID .. NEXT", "@@ delete ID .. NEXT") or "@@ view ID".' });
+    } else {
+      const r = resolvePartHunks(snap.lines, edits);
+      if (r.ops) {
+        const joined = dedupeAnchors(applyPartOps(snap.lines, r.ops));
+        if (rec.on) {
+          let add = 0;
+          let del = 0;
+          const shown = r.ops.map((op, k) => {
+            const d = op.type === 'insert' ? 0 : op.end - op.start;
+            const a = op.type === 'delete' ? 0 : op.body.length;
+            del += d;
+            add += a;
+            const asked = edits[k];
+            return {
+              type: op.type,
+              range: rangeOf(asked),
+              movedTo: 0,
+              add: a,
+              del: d,
+              anchor: asked.next && !(asked.pos === 'before') ? 'next part checked: ' + asked.next : ''
+            };
+          });
+          rec.patch({
+            round: rec.round,
+            ok: true,
+            hunks: shown,
+            errors: [],
+            summary:
+              r.ops.length + ' hunk' + (r.ops.length === 1 ? '' : 's') + ' applied: ' + add + ' line' + (add === 1 ? '' : 's') + ' added, ' + del + ' removed, snapshot ' + snap.lines.length + ' to ' + joined.lines.length + ' lines, ' + findParts(joined.lines).length + ' parts.'
+          });
+        }
+        keep.add(asst);
+        return { lines: joined.lines, renamed: joined.renamed, keep: turn.concat(asst).filter((m) => keep.has(m)), base, usage, sent };
+      }
+      problem = 'its hunks did not fit the code';
+      rec.patch({
+        round: rec.round,
+        ok: false,
+        hunks: edits.map((h) => ({ type: h.type, range: rangeOf(h), movedTo: 0, add: h.body.length, del: 0, anchor: '' })),
+        errors: r.errors,
+        summary: 'Nothing was applied. ' + (round < MAX_ROUNDS ? 'The errors go back to the model with the real list of parts, and it tries again.' : 'No tries left.')
+      });
+      turn.push(asst, {
+        role: 'user',
+        content: 'These hunks could not be applied, so nothing was changed:\n- ' + r.errors.join('\n- ') + '\nReply again with all hunks.'
+      });
+    }
+    if (round === MAX_ROUNDS) {
+      throw new Error('The model could not produce a usable edit (' + problem + '). Try again, or use the strong model. Nothing was changed.');
+    }
+  }
 }
 
 // Key lives in VS Code's SecretStorage (OS keychain) and nowhere else.
@@ -330,6 +826,7 @@ function createReporter(show) {
 const noStreamOptions = new Set();
 
 async function llm(ctx, system, user, shots = [], hooks = {}, past = []) {
+  const rec = hooks.rec || NULL_REC;
   const c = vscode.workspace.getConfiguration('vibetocode');
   const key = await getKey(ctx);
   const check = checkEndpoint(c.get('apiBase'), key, { allowTailscale: c.get('allowTailscale') === true });
@@ -370,20 +867,26 @@ async function llm(ctx, system, user, shots = [], hooks = {}, past = []) {
   let content = '';
   let reasoning = '';
   let usage = null;
+  // Observer: what is about to be sent (the key is never part of it), and the reply as it streams.
+  rec.request({ system, shots, past, user, model: body.model });
+  const seen = rec.reply();
   const split = createThinkSplitter();
   const take = (d) => {
     if (d.reasoning) {
       reasoning += d.reasoning;
+      seen.chunk('reasoning', d.reasoning);
       if (hooks.onReasoning) hooks.onReasoning(d.reasoning);
     }
     if (d.content) {
       const o = split.feed(d.content);
       if (o.reasoning) {
         reasoning += o.reasoning;
+        seen.chunk('reasoning', o.reasoning);
         if (hooks.onReasoning) hooks.onReasoning(o.reasoning);
       }
       if (o.content) {
         content += o.content;
+        seen.chunk('content', o.content);
         if (hooks.onContent) hooks.onContent(o.content);
       }
     }
@@ -415,6 +918,7 @@ async function llm(ctx, system, user, shots = [], hooks = {}, past = []) {
       if (attempt === 0 && body.stream_options && /stream_options|include_usage/i.test(b)) {
         noStreamOptions.add(check.url);
         delete body.stream_options;
+        rec.note('warn', 'The server rejected stream_options, so token usage will not be reported', 'Asking again without it. This endpoint is remembered for the rest of the session.');
         continue;
       }
       throw new Error(res.status + ' ' + b.slice(0, 200));
@@ -468,12 +972,17 @@ async function llm(ctx, system, user, shots = [], hooks = {}, past = []) {
       if (hooks.onReasoning) hooks.onReasoning(rest.reasoning);
     }
     content += rest.content;
+    if (rest.content) seen.chunk('content', rest.content);
+  } catch (e) {
+    seen.fail(e && e.message ? e.message : e);
+    throw e;
   } finally {
     clearTimeout(timer);
   }
 
   if (usage && hooks.onUsage) hooks.onUsage(usage);
-  const out = clean(content);
+  const out = hooks.raw ? stripBlankEdges(stripThink(content)) : clean(content);
+  seen.done({ raw: content, reasoning, cleaned: out, usage });
   if (!out && reasoning) {
     throw new Error(
       'The model used its whole token budget thinking and wrote no code. Lower "' + (hooks.effortSetting || 'vibetocode.reasoningEffort') + '", or set "vibetocode.implementMaxTokens" to 0.'
@@ -482,7 +991,7 @@ async function llm(ctx, system, user, shots = [], hooks = {}, past = []) {
   return out;
 }
 
-async function run(ed, work, title = 'Thinking...') {
+async function run(ed, work, title = 'Thinking...', ask = {}) {
   const sel = ed.selection;
   const doc = ed.document;
   // VS Code bumps this number on every change to the document. It is compared again after
@@ -491,57 +1000,92 @@ async function run(ed, work, title = 'Thinking...') {
   const show = vscode.workspace.getConfiguration('vibetocode').get('showReasoning') !== false;
   getLog().clear();
   const rep = createReporter(show);
+
+  // Agent Observer record for this request (does nothing unless the observer is recording).
+  const selLines = sel.end.line - sel.start.line + 1;
+  const rec = obs.begin({
+    file: doc.fileName ? String(doc.fileName).split(/[\\/]/).pop() : '',
+    lang: doc.languageId,
+    selection: sel.isEmpty ? 'cursor on line ' + (sel.start.line + 1) : (selLines === 1 ? 'line ' + (sel.start.line + 1) : 'lines ' + (sel.start.line + 1) + '-' + (sel.end.line + 1)) + ' selected'
+  });
+  if (ask.you) rec.you(ask.you, ask.detail);
+  let finished = false;
+  const finish = (status, text, detail, code) => {
+    if (finished) return;
+    finished = true;
+    rec.end(status, text, detail, code);
+  };
+
   let out;
   try {
-    out = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title, cancellable: true },
-      (_p, token) => work({ token, onReasoning: rep.reasoning, onContent: rep.code })
-    );
-  } finally {
-    rep.done();
-  }
-  if (!out) throw new Error('Empty response');
-
-  // The selection (sel) was taken before the wait. If the file changed meanwhile, that range
-  // may now point at different text, so insert nothing rather than overwrite the wrong code.
-  if (doc.version !== versionBefore) {
-    vscode.window.showWarningMessage(
-      'VibeToCode: the file changed while the model was working, so nothing was inserted. Run it again.'
-    );
-    return;
-  }
-
-  const startLine = doc.lineAt(sel.start.line).text;
-  const prefix = startLine.slice(0, sel.start.character);
-  // Selection begins at or inside the indentation -> we own the whole indent, so the
-  // replaced range grows to column 0 and every line (including the first) gets indented.
-  const inIndent = /^[ \t]*$/.test(prefix);
-
-  // Indentation of the block being replaced: its first non-blank line, otherwise the cursor line.
-  let base = startLine.match(/^[ \t]*/)[0];
-  for (let n = sel.start.line; n <= sel.end.line; n++) {
-    const t = doc.lineAt(n).text;
-    if (t.trim() !== '') {
-      base = t.match(/^[ \t]*/)[0];
-      break;
+    try {
+      out = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title, cancellable: true },
+        (_p, token) => work({ token, rec, onReasoning: rep.reasoning, onContent: rep.code })
+      );
+    } finally {
+      rep.done();
     }
+    if (!out) throw new Error('Empty response');
+    await place(out);
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    finish(/^Cancelled\.?$/.test(msg) ? 'cancelled' : 'error', msg);
+    throw e;
   }
 
-  const opts = ed.options || {};
-  const text = fitIndent(out, {
-    base,
-    firstInline: !inIndent,
-    tabSize: opts.tabSize,
-    insertSpaces: opts.insertSpaces === false || opts.insertSpaces === 'false' ? false : true
-  });
-  const range = inIndent
-    ? new vscode.Range(new vscode.Position(sel.start.line, 0), sel.end)
-    : sel;
-  // edit() resolves to false when VS Code refused the change (read-only or closed file).
-  const applied = await ed.edit((b) => b.replace(range, text));
-  if (!applied) {
-    vscode.window.showWarningMessage(
-      'VibeToCode: VS Code could not apply the edit (the file may be read-only or closed). Nothing was changed.'
+  async function place(out) {
+    // The selection (sel) was taken before the wait. If the file changed meanwhile, that range
+    // may now point at different text, so insert nothing rather than overwrite the wrong code.
+    if (doc.version !== versionBefore) {
+      finish('discarded', 'The file changed while the model was working, so nothing was inserted.', 'The reply is still shown above.');
+      vscode.window.showWarningMessage(
+        'VibeToCode: the file changed while the model was working, so nothing was inserted. Run it again.'
+      );
+      return;
+    }
+
+    const startLine = doc.lineAt(sel.start.line).text;
+    const prefix = startLine.slice(0, sel.start.character);
+    // Selection begins at or inside the indentation -> we own the whole indent, so the
+    // replaced range grows to column 0 and every line (including the first) gets indented.
+    const inIndent = /^[ \t]*$/.test(prefix);
+
+    // Indentation of the block being replaced: its first non-blank line, otherwise the cursor line.
+    let base = startLine.match(/^[ \t]*/)[0];
+    for (let n = sel.start.line; n <= sel.end.line; n++) {
+      const t = doc.lineAt(n).text;
+      if (t.trim() !== '') {
+        base = t.match(/^[ \t]*/)[0];
+        break;
+      }
+    }
+
+    const opts = ed.options || {};
+    const text = fitIndent(out, {
+      base,
+      firstInline: !inIndent,
+      tabSize: opts.tabSize,
+      insertSpaces: opts.insertSpaces === false || opts.insertSpaces === 'false' ? false : true
+    });
+    const range = inIndent
+      ? new vscode.Range(new vscode.Position(sel.start.line, 0), sel.end)
+      : sel;
+    // edit() resolves to false when VS Code refused the change (read-only or closed file).
+    const applied = await ed.edit((b) => b.replace(range, text));
+    if (!applied) {
+      finish('error', 'VS Code could not apply the edit, so nothing was changed.');
+      vscode.window.showWarningMessage(
+        'VibeToCode: VS Code could not apply the edit (the file may be read-only or closed). Nothing was changed.'
+      );
+      return;
+    }
+    const nNew = text.split('\n').length;
+    finish(
+      'done',
+      sel.isEmpty ? 'Inserted ' + nNew + ' line' + (nNew === 1 ? '' : 's') + ' at the cursor.' : 'Replaced ' + selLines + ' selected line' + (selLines === 1 ? '' : 's') + ' with ' + nNew + '.',
+      out !== text ? 'Re-indented to match the code around it.' : '',
+      text
     );
   }
 }
@@ -585,9 +1129,12 @@ async function askFlow(ctx, tier) {
       if (instr.trim()) {
         lastInstruction = instr.trim();
         if (c.get('copyQueryToClipboard')) await vscode.env.clipboard.writeText(lastInstruction);
-        await run(ed, (h) => converse(ctx, 'rewrite', lang, { instr: instr.trim(), code }, h, tier), progress);
+        await run(ed, (h) => converse(ctx, 'rewrite', lang, { instr: instr.trim(), code }, h, tier), progress, { you: instr.trim() });
       } else {
-        await run(ed, (h) => converse(ctx, 'implement', lang, { code }, h, tier), progress);
+        await run(ed, (h) => converse(ctx, 'implement', lang, { code }, h, tier), progress, {
+          you: 'Implement the selected stub',
+          detail: 'The box was left empty, so the selection is treated as a stub or comment to fill in.'
+        });
       }
       return;
     }
@@ -605,10 +1152,20 @@ async function askFlow(ctx, tier) {
     if (c.get('copyQueryToClipboard')) await vscode.env.clipboard.writeText(q);
     const lang = ed ? ed.document.languageId : '';
     if (ed) {
-      await run(ed, (h) => converse(ctx, 'quick', lang, { text: q }, h, tier), progress);
+      await run(ed, (h) => converse(ctx, 'quick', lang, { text: q }, h, tier), progress, { you: q });
     } else {
-      const out = await converse(ctx, 'quick', lang, { text: q }, {}, tier);
+      // No editor open: the answer goes to the clipboard. Still observable.
+      const rec = obs.begin({ file: '', lang: '', selection: 'no editor open' });
+      rec.you(q);
+      let out;
+      try {
+        out = await converse(ctx, 'quick', lang, { text: q }, { rec }, tier);
+      } catch (e) {
+        rec.end('error', e && e.message ? e.message : String(e));
+        throw e;
+      }
       await vscode.env.clipboard.writeText(out);
+      rec.end('done', 'Copied the answer to the clipboard.', '', out);
       vscode.window.showInformationMessage('Copied: ' + out);
     }
   } catch (e) {
@@ -652,14 +1209,31 @@ async function pickEffort(key, label) {
 
 exports.activate = (ctx) => {
   updateMemoryStatus();
+  obs.setMax(vscode.workspace.getConfiguration('vibetocode').get('observerMaxRuns'));
+  obsView = createObserverView(ctx, obs, observerState);
+  if (vscode.window.registerWebviewViewProvider) {
+    ctx.subscriptions.push(
+      vscode.window.registerWebviewViewProvider(VIEW_ID, obsView.provider, { webviewOptions: { retainContextWhenHidden: true } })
+    );
+  }
   if (vscode.workspace.onDidChangeConfiguration) {
     ctx.subscriptions.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('vibetocode')) updateMemoryStatus();
+        if (e.affectsConfiguration('vibetocode')) {
+          updateMemoryStatus();
+          obs.setMax(vscode.workspace.getConfiguration('vibetocode').get('observerMaxRuns'));
+          obsView.pushState();
+        }
       })
     );
   }
   ctx.subscriptions.push(
+    vscode.commands.registerCommand('vibetocode.openObserver', () => obsView.open()),
+
+    vscode.commands.registerCommand('vibetocode.closeObserver', () => obsView.close()),
+
+    vscode.commands.registerCommand('vibetocode.clearObserver', () => obs.clear()),
+
     vscode.commands.registerCommand('vibetocode.setApiKey', async () => {
       const v = await vscode.window.showInputBox({
         prompt: 'API key (stored in your OS keychain). Leave empty to remove it.',
@@ -683,8 +1257,10 @@ exports.activate = (ctx) => {
     vscode.commands.registerCommand('vibetocode.clearMemory', () => {
       const n = history.length / 2;
       history = [];
+      snapshots = [];
       lastUsage = null;
       updateMemoryStatus();
+      obsView.pushState();
       vscode.window.showInformationMessage(
         'VibeToCode: memory cleared' + (n ? ' (' + n + ' exchange' + (n === 1 ? '' : 's') + ').' : '.')
       );
@@ -733,4 +1309,5 @@ exports.deactivate = () => {
   if (statusItem) statusItem.dispose();
   if (reasoningLog) reasoningLog.dispose();
   if (memItem) memItem.dispose();
+  if (obsView) obsView.dispose();
 };

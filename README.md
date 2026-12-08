@@ -41,6 +41,35 @@ Turn on `vibetocode.conversationMemory` (or run **VibeToCode: Toggle Conversatio
 - **Clearing.** **VibeToCode: Clear Memory** starts fresh. History lives in memory only and is gone when the window reloads. Only the final code is remembered, never the reasoning.
 - **Two models, one memory.** Both models read and write the same conversation. Token counts are calibrated per model, but the context limit is one setting, so set it to the smaller of your two models' windows.
 
+## Long code
+
+Rewriting a long selection normally means the model types the whole thing back for every small change, and reply tokens are the expensive ones. When you select **more than 100 lines** (`vibetocode.longCodeLines`) and give an instruction, VibeToCode switches to **anchored parts**:
+
+- The code is split into parts. A part starts with an **anchor comment** (`# @part load-file: reads a file`, in the comment style of your language) and runs until the next anchor. Anchors are what the model uses to find a part, instead of line numbers that change with every edit.
+- **No anchors yet?** The model is asked first to add them: comments only, parts of about 15 to 40 lines. The extension checks that nothing but `@part` comments were added and that no part is too long (anything missing goes back to the model), and then does your edit on the anchored code. The anchors stay in your code, so the next request can skip this step.
+- The model is shown the code once and replies with only the parts that change: `@@ replace load-file .. main` (the id of the part and the id of the part after it, which the extension checks), `@@ insert after main .. END`, `@@ delete load-file .. main`. The extension applies them itself and puts the full result in your editor. Parts the model did not touch stay exactly as they were.
+- With conversation memory on, the code stays in the conversation. Select the same code again (the result you just got, unchanged) and only your instruction is sent, plus the list of parts with their sizes. If you changed the code by hand, or it has been trimmed out of the context, it is sent in full again.
+- If the model wants to read first, it can reply `@@ view load-file` (or `@@ view` for all of it) and gets the current text back.
+- Nothing is applied until the whole edit checks out; a wrong part id or a wrong "next part" is shown to the model together with the real list of parts. A repeated id is renamed (`load-file-2`).
+- Without memory it still saves reply tokens, but the code is sent every time.
+
+A part may be at most 60% of `vibetocode.longCodeLines` lines (60 by default). Set `vibetocode.longCodeLines` to `0` to turn this off. It only applies to "selection + instruction"; stubs (empty box) and the quick box work as before. A model that cannot follow the format gives an error after four tries and changes nothing, so use the strong model for it or turn the setting off.
+
+## Agent Observer
+
+A debug sidebar that shows what the extension is doing, as a chat. Run **VibeToCode: Open Agent Observer** from the Command Palette (`Ctrl+Shift+P`). An eye icon appears in the activity bar and recording starts. **VibeToCode: Close Agent Observer** stops it, forgets everything and hides the icon. To bind a key, add a `vibetocode.openObserver` entry to your keybindings.
+
+For every request it shows, as it streams in:
+
+- **What you asked**, and the **decisions** the extension made, with reasons: long-code mode or not, annotating or not, "snapshot matches, sending only your instruction (256 characters instead of 2404)", "sending the code in full because 1 line changed since the snapshot (a manual edit or an undo)", "context full, dropped 3 exchanges", "snapshot trimmed away, resending".
+- **What was sent**: a token bar split into system prompt, examples, history and the request itself, and a button to see every message exactly as the server received it.
+- **The model's reply**: reasoning, the raw text, what cleanup turned it into, token usage, cache share and time to first token.
+- **Edits** in long-code mode: the annotate tries, which parts were replaced, inserted or deleted, which edits were rejected and why, and each retry or `@@ view` request.
+- **The result**: what went into the editor, or why nothing did (failed, cancelled, file changed).
+- **Right now**: memory, context fill, models and stored snapshots.
+
+*Copy log* and *Open log* export everything as Markdown. The observer keeps your code, prompts and replies in memory while it is on (the status bar says "Observing"). Your API key is never recorded. Nothing is written to disk, and it is gone when the window reloads. `vibetocode.observerMaxRuns` sets how many requests are kept. When it is closed it costs nothing.
+
 ## Reasoning models
 
 Replies stream in. While a reasoning model thinks, its reasoning scrolls in the status bar (bottom right) and the code is inserted once it is written. Click the status bar item, or run **VibeToCode: Show Reasoning**, to read the full thinking. Click Cancel on the notification to stop. Both `reasoning` / `reasoning_content` fields and inline `<think>` tags are understood.
@@ -74,6 +103,7 @@ Short names such as `http://my-pc:11434` are not accepted. Use the full `.ts.net
 | `vibetocode.strongReasoningEffort` | Same, for the strong model only. Empty = model default (the fast model's value is not reused). Quick way: **VibeToCode: Set Strong Reasoning Effort** |
 | `vibetocode.conversationMemory` | Remember earlier requests and replies (off by default) |
 | `vibetocode.memoryContextTokens` | Your model's context size; the middle of the conversation is dropped past 80% of it (default 32000) |
+| `vibetocode.longCodeLines` | Selections longer than this many lines (with an instruction) are worked on in anchored parts (`@part` comments are added if missing). `0` = off (default 100) |
 | `vibetocode.showMemoryStatus` | Show the context indicator while memory is on (default on) |
 | `vibetocode.showReasoning` | Show streaming reasoning in the status bar |
 | `vibetocode.timeoutSeconds` | Give up after this long with no data from the model (default 120) |
