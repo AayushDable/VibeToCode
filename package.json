@@ -2,7 +2,7 @@
   "name": "vibetocode",
   "displayName": "VibeToCode",
   "description": "Vibe → code, or code + vibe → code, in one keypress. Ctrl+I uses a fast model, Ctrl+Shift+I a strong one. Works with any OpenAI-style endpoint, including local models and reasoning models (the thinking streams in the status bar). Vibe coded and human reviewed.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "ash-tinkers",
   "license": "MIT",
   "repository": {
@@ -30,6 +30,9 @@
     "snippets",
     "local model",
     "reasoning"
+  ],
+  "extensionKind": [
+    "ui"
   ],
   "main": "./extension.js",
   "scripts": {
